@@ -1,0 +1,66 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  completeParts,
+  extractObjectKey,
+  isImageContentType,
+  partNumbersFromBody,
+  quotedEtag,
+  safeDocsKey,
+  safeExtractKey,
+} from "./keys.mjs";
+
+function reject(fn, message) {
+  assert.throws(fn, (err) => {
+    assert.equal(err.message, message);
+    assert.equal(err.statusCode, 400);
+    return true;
+  });
+}
+
+test("upload keys must be a PDF under a folder", () => {
+  assert.equal(safeDocsKey("BOX006/record.pdf", { requirePdf: true }), "BOX006/record.pdf");
+  reject(() => safeDocsKey("BOX006/record.jpg", { requirePdf: true }), "key must be a PDF");
+  reject(() => safeDocsKey("BOX006/../secret.pdf", { requirePdf: true }), "invalid key");
+});
+
+test("extract images land beside the source PDF with a page number", () => {
+  const key = extractObjectKey("BOX006/nested/record.pdf", 3);
+  assert.match(key, /^BOX006\/record-p3-\d{8}T\d{6}Z\.jpg$/);
+  reject(() => extractObjectKey("BOX006/record.pdf", 0), "page must be a number from 1 to 9999");
+  reject(() => extractObjectKey("BOX006/record.pdf", 10000), "page must be a number from 1 to 9999");
+  reject(() => extractObjectKey("BOX006/record.txt", 1), "key must be a PDF");
+});
+
+test("extract keys are images and content types stay in the image set", () => {
+  assert.equal(safeExtractKey("BOX006/record-p1.jpg"), "BOX006/record-p1.jpg");
+  assert.equal(safeExtractKey("BOX006/record-p1.JPEG"), "BOX006/record-p1.JPEG");
+  assert.equal(safeExtractKey("BOX006/record-p1.png"), "BOX006/record-p1.png");
+  assert.equal(safeExtractKey("BOX006/record-p1.webp"), "BOX006/record-p1.webp");
+  reject(() => safeExtractKey("BOX006/record.pdf"), "key must be an extract image");
+  assert.equal(isImageContentType("image/jpeg"), true);
+  assert.equal(isImageContentType("image/JPG"), true);
+  assert.equal(isImageContentType("application/pdf"), false);
+  assert.equal(isImageContentType(""), false);
+});
+
+test("multipart parts are quoted, deduped, and ordered", () => {
+  assert.equal(quotedEtag("abc"), '"abc"');
+  assert.equal(quotedEtag('"abc"'), '"abc"');
+  assert.equal(quotedEtag(' a"b '), '"ab"');
+  assert.equal(quotedEtag(""), "");
+
+  assert.deepEqual(partNumbersFromBody({ partNumbers: [2, 2, 0, 10001, "3"] }), [2, 3]);
+  assert.deepEqual(partNumbersFromBody({ partNumber: 1 }), [1]);
+  assert.deepEqual(partNumbersFromBody({ partNumbers: [] }), []);
+
+  assert.deepEqual(completeParts([
+    { partNumber: 2, etag: "bbb" },
+    { PartNumber: 1, ETag: '"aaa"' },
+    { partNumber: 0, etag: "nope" },
+    { partNumber: 3 },
+  ]), [
+    { PartNumber: 1, ETag: '"aaa"' },
+    { PartNumber: 2, ETag: '"bbb"' },
+  ]);
+});

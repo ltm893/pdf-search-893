@@ -1,0 +1,30 @@
+{
+  "name": "pdf-search-893-backend",
+  "version": "1.0.0",
+  "description": "pdf-search-893 CDK stack — OCR PDF search add-on for cognito-s3-stack-893",
+  "scripts": {
+    "build": "tsc",
+    "deploy": "npx cdk deploy",
+    "diff": "npx cdk diff",
+    "synth": "npx cdk synth",
+    "test": "node --test lambda/searchApi/*.test.mjs lambda/uploadApi/*.test.mjs lambda/indexOcr/*.test.mjs lambda/startOcr/*.test.mjs lambda/unindex/*.test.mjs"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1146.0",
+    "@aws-sdk/client-dynamodb": "^3.1146.0",
+    "@aws-sdk/client-s3": "^3.1146.0",
+    "@aws-sdk/client-textract": "^3.1146.0",
+    "@aws-sdk/lib-dynamodb": "^3.1146.0",
+    "@aws-sdk/s3-request-presigner": "^3.1146.0",
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.130.0",
+    "aws-sdk-client-mock": "^4.1.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.130.0",
+    "constructs": "^10.0.0",
+    "source-map-support": "^0.5.21"
+  }
+}
