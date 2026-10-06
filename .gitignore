@@ -1,0 +1,9 @@
+node_modules/
+backend/node_modules/
+backend/cdk.out/
+backend/dist/
+backend/bin/config.ts
+backend/lambda/*/node_modules/
+pdf_search_outputs.json
+.DS_Store
+.env
