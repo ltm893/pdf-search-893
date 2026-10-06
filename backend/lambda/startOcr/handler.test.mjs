@@ -67,3 +67,16 @@ test("a PDF already in OCR is not sent to Textract again", async () => {
   assert.equal(textractMock.commandCalls(StartDocumentTextDetectionCommand).length, 0);
   assert.equal(ddbMock.commandCalls(PutCommand).length, 0);
 });
+
+test("a PDF that is already READY is not sent to Textract again", async () => {
+  textractMock.reset();
+  ddbMock.reset();
+  ddbMock.on(GetCommand).resolves({ Item: { status: "READY" } });
+
+  const out = await handler(pdfEvent);
+
+  assert.deepEqual(out.started, []);
+  assert.deepEqual(out.skipped, ["BOX006/record.pdf"]);
+  assert.equal(textractMock.commandCalls(StartDocumentTextDetectionCommand).length, 0);
+  assert.equal(ddbMock.commandCalls(PutCommand).length, 0);
+});
