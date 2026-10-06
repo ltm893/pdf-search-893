@@ -57,7 +57,7 @@ These functions have no test, or only the path named above:
 - **Upload routes other than create, sign one part, and complete.** Extracts (`POST` and `GET /extracts`), `DELETE /uploads`, and `POST /uploads/abort` are untested.
 - **`summarizeText` edge paths.** The index success test calls it once and uses the stubbed model text. Text shorter than 40 characters, an empty model reply, and the Nova fallback when Haiku is blocked are untested.
 - **Other index branches.** An SNS message with no S3 key, Textract `NextToken` pagination, a failed corpus read, and more than one 25-item DynamoDB batch.
-- **`startOcr` failure and `READY`.** A Textract error landing in `failed`, and skipping a document that is already `READY`.
+- **`startOcr` failure.** A Textract error landing in `failed`. Skipping `OCR_STARTED` and `READY` is tested.
 - **`backend/lambda/indexOcr/backfill-describe.mjs`.** The one-shot vocab and description script.
 
 `.github/workflows/test.yml` runs `npm ci` and `npm test` on every pull request, once that file is on GitHub. It does not block a merge until a ruleset on `main` requires the `test` check.
