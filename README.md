@@ -88,7 +88,7 @@ When Textract succeeds, `indexOcr` stores each page’s line text, then asks Ama
 
 ## Extracts
 
-An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Make Extract** reveals **Pages** (a from–to range) or **Entire PDF**, then **Extract**. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
+An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Extract** opens an overlay for **Pages** (a from–to range) or **Entire PDF**. With those pages set, the same **Extract** button saves them. **Print Url** in the overlay shows the shareable link and copies it. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
 
 The object key is `{folder}/{filename}-p{page}-{stamp}.jpg`. `folder` is the first path segment of the source PDF, and `filename` is the PDF name without `.pdf`. `stamp` is the upload time (`YYYYMMDDTHHMMSSZ`). Nested PDF paths keep only that filename. Because each page gets its own stamp, the bucket cannot group a multi-page extract back into one batch. **Show all extracts** is one row per page: box, PDF, page, and date, newest first. `GET /extracts` builds that list from key names. Keys that do not match this pattern are skipped. There is no extract table in DynamoDB.
 
