@@ -1,6 +1,6 @@
 # pdf-search-893
 
-CDK add-on that OCRs scanned PDFs in an existing **S3 bucket** (Amazon Textract) and serves a **Cognito-protected search API**. Intended to sit beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**.
+CDK add-on that intakes PDFs with a multipart upload into an existing **S3 bucket**, OCRs them with Amazon Textract, and serves a **Cognito-protected search API**. Intended to sit beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**.
 
 Amplify is **not** used for this backend — run **`deploy.sh`**. The website (web-app-893 / dliv-web) is a consumer.
 
