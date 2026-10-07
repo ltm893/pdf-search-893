@@ -87,6 +87,10 @@ export class PdfSearchStack extends cdk.Stack {
       enforceSSL: true,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
       autoDeleteObjects: false,
+      lifecycleRules: [{
+        // Same 7-day lifetime as EXTRACT_TTL_SECONDS in lambda/uploadApi/keys.mjs.
+        expiration: cdk.Duration.days(7),
+      }],
       cors: [{
         allowedOrigins: ["*"],
         allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.HEAD, s3.HttpMethods.PUT],
@@ -354,6 +358,7 @@ export class PdfSearchStack extends cdk.Stack {
     const extracts = api.root.addResource("extracts");
     extracts.addMethod("POST", uploadIntegration, authOptions);
     extracts.addMethod("GET", uploadIntegration, authOptions);
+    extracts.addMethod("DELETE", uploadIntegration, authOptions);
     const uploads = api.root.addResource("uploads");
     uploads.addMethod("POST", uploadIntegration, authOptions);
     uploads.addMethod("DELETE", uploadIntegration, authOptions);

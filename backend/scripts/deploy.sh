@@ -117,7 +117,7 @@ else
   echo "    API Gateway:     will be created by CDK"
 fi
 echo "    S3 docs bucket:  $DOCS_BUCKET (imported; CORS updated for upload)"
-echo "    S3 extracts:     ${CONFIG_ID}-ancestry-extracts (created, retained)"
+echo "    S3 extracts:     ${CONFIG_ID}-ancestry-extracts (created, retained; objects expire after 7 days)"
 echo "    DynamoDB:        ${CONFIG_ID}-pdf-search-index"
 echo ""
 read -p "  Proceed? (y/n): " CONFIRM
