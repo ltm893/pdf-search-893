@@ -13,8 +13,10 @@ Amplify is **not** used for this backend — run **`deploy.sh`**. The website (w
 - **`POST /uploads`** — start multipart PDF upload into the docs bucket
 - **`POST /uploads/parts`** — presigned UploadPart URLs
 - **`POST /uploads/complete`** / **`POST /uploads/abort`**
-- **`POST /extracts`** — presigned PUT for a JPEG/PNG page extract (dedicated extracts bucket) plus a 7-day GET URL
-- **`GET /extracts?key=`** — re-issue a 7-day presigned GET for an existing extract
+- **`POST /extracts`** — presigned PUT for a JPEG/PNG page extract (dedicated extracts bucket) plus a 7-day GET URL. The bucket deletes the object 7 days after upload
+- **`GET /extracts`** — list saved extract pages (box, PDF, page, date)
+- **`GET /extracts?key=`** — presigned GET for the time an extract has left. A request after 7 days deletes the object and returns 404
+- **`DELETE /extracts?key=`** — delete one extract page. Ancestry **Show all extracts** and the print page use this
 - **`DELETE /uploads?key=`** — delete a PDF from the docs bucket (Ancestry Remove); Object Deleted then unindexes it
 - After OCR, Haiku writes a short `description` onto each document
 - New PDFs in the docs bucket start OCR automatically (S3 → EventBridge)
@@ -68,6 +70,22 @@ sequenceDiagram
 
 Statuses on the document META row: missing (not in the index yet) → `OCR_STARTED` → `READY` (or `OCR_FAILED`). Textract does not report percent complete.
 
+## Summaries
+
+When Textract succeeds, `indexOcr` stores each page’s line text, then asks Amazon Bedrock for a short description. That string is saved on the document META row as `description`.
+
+1. Page text is joined in page order. Each page is already clipped at 350,000 characters.
+2. The model sees only the first **8,000** characters of that text.
+3. The prompt asks for 1–2 sentences for a family archive, including names, places, dates, and churches, with no preamble.
+4. The model is Claude 3 Haiku (`BEDROCK_MODEL_ID`). If that model is blocked, the call retries on Amazon Nova Lite (`BEDROCK_FALLBACK_MODEL_ID`). The reply is limited to **120 tokens**.
+5. The saved description is cut at **600** characters. If the model returns nothing, or the call fails, the first **180** characters of the OCR text are stored instead. Fewer than **40** characters of OCR stores `Scanned images; little readable text.`
+
+`GET /search` with no query returns this `description`. In Ancestry **Browse Archives**, the paragraph under the selected PDF is that whole stored string. There is no longer copy behind a click.
+
+`GET /search?q=` does not return the summary. Each hit is a page snippet of about 180 characters around the match (up to 3 pages). Clicking that line opens the PDF on that page.
+
+`backfill-describe.sh` writes descriptions for READY documents that do not have one yet. `backfill-describe.sh --force` replaces descriptions that are already stored. Changing the limits above does not rewrite existing PDFs until that script runs.
+
 ## What happens when a PDF is deleted
 
 Deleting a PDF from the docs bucket (Ancestry **Remove**, CLI, console, or any other S3 delete) fires **Object Deleted**. `unindex` removes that document from DynamoDB so Ancestry search/browse no longer lists it.
@@ -95,7 +113,7 @@ sequenceDiagram
   end
 ```
 
-This does **not** subtract terms from the `VOCAB` rollup (suggest can still mention words from a removed PDF until a corpus rebuild). Page extracts in the extracts bucket are left in place.
+This does **not** subtract terms from the `VOCAB` rollup (suggest can still mention words from a removed PDF until a corpus rebuild). Deleting a PDF leaves its page extracts in place until each one is 7 days old.
 
 ## Prerequisites
 

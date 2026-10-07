@@ -33,7 +33,7 @@ Handler tests that build a presigned URL (`GET /documents`, `POST /uploads/parts
 |---|---|
 | `lambda/searchApi/keys.test.mjs` | `safeDocsKey`: folder plus name, PDF-only mode, empty, oversized, and unsafe keys |
 | `lambda/searchApi/query.test.mjs` | Box filter parsing, snippet windows, suggestion ranking |
-| `lambda/uploadApi/keys.test.mjs` | Upload keys, extract image names and content types, multipart part numbers and ETags |
+| `lambda/uploadApi/keys.test.mjs` | Upload keys, extract image names and content types, 7-day extract lifetime, multipart part numbers and ETags |
 | `lambda/indexOcr/vocab.test.mjs` | Token cleanup, term counts, corpus merge |
 | `lambda/indexOcr/events.test.mjs` | Textract SNS and body messages, folder and filename from a key |
 | `lambda/startOcr/events.test.mjs` | S3 and EventBridge keys, PDF and prefix filters, Textract job tags |

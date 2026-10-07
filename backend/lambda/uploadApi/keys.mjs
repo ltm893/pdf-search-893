@@ -58,6 +58,39 @@ export function extractObjectKey(sourceKey, page) {
   return `${folder}/${stem}-p${n}-${stamp}.jpg`;
 }
 
+export const EXTRACT_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+/** Seconds left before a 7-day extract should be deleted. Null when the upload time is unknown. */
+export function extractSecondsRemaining(lastModified, now = new Date()) {
+  const created = lastModified instanceof Date ? lastModified.getTime() : Date.parse(String(lastModified ?? ""));
+  if (!Number.isFinite(created)) return null;
+  const elapsed = Math.floor((now.getTime() - created) / 1000);
+  return Math.max(0, EXTRACT_TTL_SECONDS - Math.max(0, elapsed));
+}
+
+export function parseExtractKey(raw) {
+  let key;
+  try {
+    key = safeExtractKey(raw);
+  } catch {
+    return null;
+  }
+  const slash = key.indexOf("/");
+  const folder = key.slice(0, slash);
+  const name = key.slice(slash + 1);
+  const match = /^(.*)-p(\d+)-(\d{8}T\d{6}Z)\.(jpe?g|png|webp)$/i.exec(name);
+  if (!match || !match[1]) return null;
+  const stamp = match[3].toUpperCase();
+  const createdAt = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}Z`;
+  return {
+    key,
+    folder,
+    filename: `${match[1]}.pdf`,
+    page: Number(match[2]),
+    createdAt,
+  };
+}
+
 export function safeExtractKey(raw) {
   const key = safeDocsKey(raw);
   if (!/\.(jpe?g|png|webp)$/i.test(key)) {

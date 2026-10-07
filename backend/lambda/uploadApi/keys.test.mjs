@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   completeParts,
+  EXTRACT_TTL_SECONDS,
   extractObjectKey,
+  extractSecondsRemaining,
+  parseExtractKey,
   isImageContentType,
   partNumbersFromBody,
   quotedEtag,
@@ -42,6 +45,25 @@ test("extract keys are images and content types stay in the image set", () => {
   assert.equal(isImageContentType("image/JPG"), true);
   assert.equal(isImageContentType("application/pdf"), false);
   assert.equal(isImageContentType(""), false);
+});
+
+test("an extract key names the box, PDF, page, and time", () => {
+  assert.deepEqual(parseExtractKey("BOX002/0002_WENNER-p10-20261007T191250Z.jpg"), {
+    key: "BOX002/0002_WENNER-p10-20261007T191250Z.jpg",
+    folder: "BOX002",
+    filename: "0002_WENNER.pdf",
+    page: 10,
+    createdAt: "2026-10-07T19:12:50Z",
+  });
+  assert.equal(parseExtractKey("BOX002/notes.txt"), null);
+});
+
+test("an extract lasts 7 days from upload", () => {
+  const now = new Date("2026-10-07T15:00:00Z");
+  assert.equal(extractSecondsRemaining(now, now), EXTRACT_TTL_SECONDS);
+  assert.equal(extractSecondsRemaining(new Date("2026-10-01T15:00:00Z"), now), 24 * 60 * 60);
+  assert.equal(extractSecondsRemaining(new Date("2026-09-30T15:00:00Z"), now), 0);
+  assert.equal(extractSecondsRemaining(null, now), null);
 });
 
 test("multipart parts are quoted, deduped, and ordered", () => {
