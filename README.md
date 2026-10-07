@@ -13,10 +13,10 @@ Amplify is **not** used for this backend — run **`deploy.sh`**. The website (w
 - **`POST /uploads`** — start multipart PDF upload into the docs bucket
 - **`POST /uploads/parts`** — presigned UploadPart URLs
 - **`POST /uploads/complete`** / **`POST /uploads/abort`**
-- **`POST /extracts`** — presigned PUT for a JPEG/PNG page extract (dedicated extracts bucket) plus a 7-day GET URL. The bucket deletes the object 7 days after upload
+- **`POST /extracts`** — presigned PUT for one JPEG/PNG page extract, plus a 7-day GET URL
 - **`GET /extracts`** — list saved extract pages (box, PDF, page, date)
 - **`GET /extracts?key=`** — presigned GET for the time an extract has left. A request after 7 days deletes the object and returns 404
-- **`DELETE /extracts?key=`** — delete one extract page. Ancestry **Show all extracts** and the print page use this
+- **`DELETE /extracts?key=`** — delete one extract page
 - **`DELETE /uploads?key=`** — delete a PDF from the docs bucket (Ancestry Remove); Object Deleted then unindexes it
 - After OCR, Haiku writes a short `description` onto each document
 - New PDFs in the docs bucket start OCR automatically (S3 → EventBridge)
@@ -86,6 +86,18 @@ When Textract succeeds, `indexOcr` stores each page’s line text, then asks Ama
 
 `backfill-describe.sh` writes descriptions for READY documents that do not have one yet. `backfill-describe.sh --force` replaces descriptions that are already stored. Changing the limits above does not rewrite existing PDFs until that script runs.
 
+## Extracts
+
+An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Make Extract** reveals **Pages** (a from–to range) or **Entire PDF**, then **Extract**. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
+
+The object key is `{folder}/{filename}-p{page}-{stamp}.jpg`. `folder` is the first path segment of the source PDF, and `filename` is the PDF name without `.pdf`. `stamp` is the upload time (`YYYYMMDDTHHMMSSZ`). Nested PDF paths keep only that filename. Because each page gets its own stamp, the bucket cannot group a multi-page extract back into one batch. **Show all extracts** is one row per page: box, PDF, page, and date, newest first. `GET /extracts` builds that list from key names. Keys that do not match this pattern are skipped. There is no extract table in DynamoDB.
+
+**Print** opens `extract.html` with a base64url JSON hash of `{url, key}` items. Anyone with that link can view and print the images. The link does not require a sign-in. Creating, listing, refreshing, and deleting still require a Cognito JWT. A link longer than 7,500 characters is not shareable; **Print** then opens a local window instead. A link made before keys were stored can still be opened, but **Remove** on that page cannot tell which object to delete. Remove it from **Show all extracts**.
+
+An extract lasts 7 days from upload (`EXTRACT_TTL_SECONDS`). `POST /extracts` signs the first GET URL for that full window. A later `GET /extracts?key=` signs only the seconds still left. At 7 days that GET deletes the object and returns 404. The bucket lifecycle rule is the same 7 days. Lifecycle runs about once a day, so an object nobody requests can remain until that run. **Remove** in **Show all extracts**, and **Remove** on the print page, call `DELETE /extracts?key=` immediately. The print page asks for an Ancestry sign-in before it deletes, so a person who only has the link can view and print but not remove the pages.
+
+Deleting the source PDF does not delete its extracts. They stay until **Remove** or the 7-day lifetime.
+
 ## What happens when a PDF is deleted
 
 Deleting a PDF from the docs bucket (Ancestry **Remove**, CLI, console, or any other S3 delete) fires **Object Deleted**. `unindex` removes that document from DynamoDB so Ancestry search/browse no longer lists it.
@@ -113,7 +125,7 @@ sequenceDiagram
   end
 ```
 
-This does **not** subtract terms from the `VOCAB` rollup (suggest can still mention words from a removed PDF until a corpus rebuild). Deleting a PDF leaves its page extracts in place until each one is 7 days old.
+This does **not** subtract terms from the `VOCAB` rollup (suggest can still mention words from a removed PDF until a corpus rebuild). Deleting a PDF leaves its page extracts in place until **Remove** or the 7-day lifetime.
 
 ## Prerequisites
 
