@@ -1,6 +1,6 @@
 # pdf-search-893 — testing guide
 
-Last updated: 2026-10-06
+Last updated: 2026-10-08
 
 ## Running tests
 
@@ -45,15 +45,14 @@ Handler tests that build a presigned URL (`GET /documents`, `POST /uploads/parts
 |---|---|
 | `lambda/startOcr/handler.test.mjs` | A new PDF calls `StartDocumentTextDetection` and writes `OCR_STARTED`. A PDF already in OCR is not sent again. |
 | `lambda/indexOcr/handler.test.mjs` | A succeeded job stores the page, Bedrock description, and vocab row. A failed job writes `OCR_FAILED`. A PDF that is already gone is not rewritten. |
-| `lambda/searchApi/handler.test.mjs` | `GET /suggest` reads the `VOCAB` / `CORPUS` row and filters by prefix. `GET /documents` returns a presigned GET URL (1 hour) for the PDF key. |
+| `lambda/searchApi/handler.test.mjs` | `GET /suggest` reads the `VOCAB` / `CORPUS` row and filters by prefix. `GET /documents` returns a presigned GET URL (1 hour) for the PDF key. `GET /search` lists documents across scan pages. `GET /search?q=` returns up to three snippets and skips other boxes. |
+| `lambda/unindex/handler.test.mjs` | A delete skips non-PDFs and internal prefixes. A PDF that is still in the bucket stays indexed. A missing PDF deletes its `DOC#`, `PAGE#`, and `JOB#` rows, including a second query page and a second 25-item batch. An unexpected bucket error is rethrown. |
 | `lambda/uploadApi/handler.test.mjs` | Multipart create, a presigned part URL (15 minutes), and complete with a quoted ETag. Extract list, a refreshed GET URL, delete-on-expiry, delete, and a 7-day first GET URL. |
 
 ## What is not covered
 
 These functions have no test, or only the path named above:
 
-- **`unindex` handler.** Event parsing is tested. The handler does not run: HeadObject, skipping an object that still exists, and deleting `DOC#` / `PAGE#` / `JOB#` rows.
-- **`GET /search` and `GET /search?q=`.** Listing documents and full-text search are untested. Suggest and the document URL are tested.
 - **Upload routes other than create, sign one part, complete, and extracts.** `DELETE /uploads` and `POST /uploads/abort` are untested. Extract list, GET, DELETE, and the 7-day POST URL are tested.
 - **`summarizeText` edge paths.** The index success test calls it once and uses the stubbed model text. Text shorter than 40 characters, an empty model reply, and the Nova fallback when Haiku is blocked are untested.
 - **Other index branches.** An SNS message with no S3 key, Textract `NextToken` pagination, a failed corpus read, and more than one 25-item DynamoDB batch.
