@@ -88,13 +88,13 @@ When Textract succeeds, `indexOcr` stores each page’s line text, then asks Ama
 
 ## Extracts
 
-An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Extract** opens an overlay for **Pages** (a from–to range) or **Entire PDF**. With those pages set, the same **Extract** button saves them. **Print Url** in the overlay shows the shareable link and copies it. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
+An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Extract** opens an overlay for **Pages** (a from–to range) or **Entire PDF**. With those pages set, the same **Extract** button saves them. **Clipboard** in the overlay copies the shareable link. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
 
 The object key is `{folder}/{filename}-p{page}-{stamp}.jpg`. `folder` is the first path segment of the source PDF, and `filename` is the PDF name without `.pdf`. `stamp` is the upload time (`YYYYMMDDTHHMMSSZ`). Nested PDF paths keep only that filename. Because each page gets its own stamp, the bucket cannot group a multi-page extract back into one batch. **Show all extracts** is one row per page: box, PDF, page, and date, newest first. `GET /extracts` builds that list from key names. Keys that do not match this pattern are skipped. There is no extract table in DynamoDB.
 
-**Print Url** puts `extract.html` in a text box. The hash is a base64url JSON list of `{url, key}` items, including a multi-page extract. Anyone with that link can view and print the images. The link does not require a sign-in. Creating, listing, refreshing, and deleting still require a Cognito JWT. **Show all extracts** uses the same text box for one saved page. A link made before keys were stored can still be opened, but **Remove** on that page cannot tell which object to delete. Remove it from **Show all extracts**.
+**Clipboard** copies an `extract.html` link. The hash is a base64url JSON list of `{url, key}` items, including a multi-page extract. Anyone with that link can view and print the images. The link does not require a sign-in. Creating, listing, refreshing, and deleting still require a Cognito JWT. **Show all extracts** copies that same link for one saved page. If the browser refuses the clipboard, the link is shown in a text box instead. A link made before keys were stored can still be opened, but **Remove** on that page cannot tell which object to delete. Remove it from **Show all extracts**.
 
-An extract lasts 7 days from upload (`EXTRACT_TTL_SECONDS`). `POST /extracts` signs the first GET URL for that full window. A later `GET /extracts?key=` signs only the seconds still left. At 7 days that GET deletes the object and returns 404. The bucket lifecycle rule is the same 7 days. Lifecycle runs about once a day, so an object nobody requests can remain until that run. **Remove** in **Show all extracts**, and **Remove** on the print page, call `DELETE /extracts?key=` immediately. The print page asks for an Ancestry sign-in before it deletes, so a person who only has the link can view and print but not remove the pages.
+An extract lasts 7 days from upload (`EXTRACT_TTL_SECONDS`). `POST /extracts` signs the first GET URL for that full window. A later `GET /extracts?key=` signs only the seconds still left. At 7 days that GET deletes the object and returns 404. The bucket lifecycle rule is the same 7 days. Lifecycle runs about once a day, so an object nobody requests can remain until that run. **Remove** in **Show all extracts** deletes one page, the checked pages, or every page with **Remove all**. **Remove** on the print page deletes that link's pages. Both call `DELETE /extracts?key=` immediately. The print page asks for an Ancestry sign-in before it deletes, so a person who only has the link can view and print but not remove the pages.
 
 Deleting the source PDF does not delete its extracts. They stay until **Remove** or the 7-day lifetime.
 
@@ -153,6 +153,8 @@ cp bin/config.example.ts bin/config.ts
 ## Testing
 
 Unit and handler tests run locally with no AWS account. The deployed status checks in `verify.sh` are separate.
+
+`.github/workflows/test.yml` runs `npm test` on pull requests. Requiring that **test** check before a merge to `main` is pending GitHub Pro. These private repos cannot save a ruleset until then.
 
 ```bash
 cd pdf-search-893/backend

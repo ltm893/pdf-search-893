@@ -46,7 +46,7 @@ Handler tests that build a presigned URL (`GET /documents`, `POST /uploads/parts
 | `lambda/startOcr/handler.test.mjs` | A new PDF calls `StartDocumentTextDetection` and writes `OCR_STARTED`. A PDF already in OCR is not sent again. |
 | `lambda/indexOcr/handler.test.mjs` | A succeeded job stores the page, Bedrock description, and vocab row. A failed job writes `OCR_FAILED`. A PDF that is already gone is not rewritten. |
 | `lambda/searchApi/handler.test.mjs` | `GET /suggest` reads the `VOCAB` / `CORPUS` row and filters by prefix. `GET /documents` returns a presigned GET URL (1 hour) for the PDF key. |
-| `lambda/uploadApi/handler.test.mjs` | Multipart create, a presigned part URL (15 minutes), and complete with a quoted ETag. |
+| `lambda/uploadApi/handler.test.mjs` | Multipart create, a presigned part URL (15 minutes), and complete with a quoted ETag. Extract list, a refreshed GET URL, delete-on-expiry, delete, and a 7-day first GET URL. |
 
 ## What is not covered
 
@@ -54,13 +54,13 @@ These functions have no test, or only the path named above:
 
 - **`unindex` handler.** Event parsing is tested. The handler does not run: HeadObject, skipping an object that still exists, and deleting `DOC#` / `PAGE#` / `JOB#` rows.
 - **`GET /search` and `GET /search?q=`.** Listing documents and full-text search are untested. Suggest and the document URL are tested.
-- **Upload routes other than create, sign one part, and complete.** Extracts (`POST` and `GET /extracts`), `DELETE /uploads`, and `POST /uploads/abort` are untested.
+- **Upload routes other than create, sign one part, complete, and extracts.** `DELETE /uploads` and `POST /uploads/abort` are untested. Extract list, GET, DELETE, and the 7-day POST URL are tested.
 - **`summarizeText` edge paths.** The index success test calls it once and uses the stubbed model text. Text shorter than 40 characters, an empty model reply, and the Nova fallback when Haiku is blocked are untested.
 - **Other index branches.** An SNS message with no S3 key, Textract `NextToken` pagination, a failed corpus read, and more than one 25-item DynamoDB batch.
 - **`startOcr` failure.** A Textract error landing in `failed`. Skipping `OCR_STARTED` and `READY` is tested.
 - **`backend/lambda/indexOcr/backfill-describe.mjs`.** The one-shot vocab and description script.
 
-`.github/workflows/test.yml` runs `npm ci` and `npm test` on every pull request, once that file is on GitHub. It does not block a merge until a ruleset on `main` requires the `test` check.
+`.github/workflows/test.yml` runs `npm ci` and `npm test` on every pull request. Requiring that **test** check before a merge to `main` is pending GitHub Pro. These private repos cannot save a ruleset until then.
 
 ## What verify.sh checks
 
@@ -77,7 +77,8 @@ Requires `pdf_search_outputs.json` from `deploy.sh`. It proves the deployed stac
 | `GET /search?q=test` | 200 |
 | `GET /documents` with no key | 400 |
 | `POST /extracts` with `{}` | 400 |
-| `GET /extracts` with no key | 400 |
+| `GET /extracts` with no key | 200 |
+| `DELETE /extracts` with no key | 400 |
 | `POST /uploads` with `{}` | 400 |
 
 Response bodies are discarded. A 200 does not show that a PDF was listed, that `test` matched a page, or that a presigned URL downloads a file. OCR, Textract, indexing, suggest, a completed multipart upload, and a real document download stay on `npm test` with stubs, not on this script.

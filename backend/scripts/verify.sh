@@ -89,7 +89,12 @@ if [ -n "$ID_TOKEN" ]; then
   STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
     -H "Authorization: ${ID_TOKEN}" \
     -X GET "${API_URL}extracts")
-  check "GET /extracts without key (expect 400)" "400" "$STATUS"
+  check "GET /extracts without key (expect 200)" "200" "$STATUS"
+
+  STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+    -H "Authorization: ${ID_TOKEN}" \
+    -X DELETE "${API_URL}extracts")
+  check "DELETE /extracts without key (expect 400)" "400" "$STATUS"
 
   STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
     -H "Authorization: ${ID_TOKEN}" \
