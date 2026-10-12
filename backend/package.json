@@ -7,7 +7,7 @@
     "deploy": "npx cdk deploy",
     "diff": "npx cdk diff",
     "synth": "npx cdk synth",
-    "test": "node --test lambda/searchApi/*.test.mjs lambda/uploadApi/*.test.mjs lambda/indexOcr/*.test.mjs lambda/startOcr/*.test.mjs lambda/unindex/*.test.mjs"
+    "test": "node --test lib/baseId.test.mjs lambda/searchApi/*.test.mjs lambda/uploadApi/*.test.mjs lambda/indexOcr/*.test.mjs lambda/startOcr/*.test.mjs lambda/unindex/*.test.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1146.0",
