@@ -139,7 +139,7 @@ This does **not** subtract terms from the `VOCAB` rollup (suggest can still ment
 ```bash
 cd pdf-search-893/backend
 cp bin/config.example.ts bin/config.ts
-# set id, awsRegion, userPoolId, docsBucket
+# set userPoolId and docsBucket. id comes from cognito-s3-stack-893/base/bin/config.ts
 
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/local-pdf-folders   # optional upload + OCR
