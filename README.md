@@ -132,14 +132,15 @@ This does **not** subtract terms from the `VOCAB` rollup (suggest can still ment
 - AWS account, CLI configured
 - Node.js 18+
 - An existing **Cognito User Pool**
-- An existing **S3 bucket** of PDFs
+- An archive **S3 bucket**. `docsBucket` defaults to `{id}-pdf-docs`. `deploy.sh` creates that bucket when it is missing, then the stack imports it. Point `docsBucket` at an existing archive bucket to use that bucket. Dropbox lists `{id}-private`.
 
 ## Quick start
 
 ```bash
 cd pdf-search-893/backend
 cp bin/config.example.ts bin/config.ts
-# set userPoolId and docsBucket. id comes from cognito-s3-stack-893/base/bin/config.ts
+# set userPoolId. docsBucket defaults to {id}-pdf-docs.
+# id comes from cognito-s3-stack-893/base/bin/config.ts
 
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/local-pdf-folders   # optional upload + OCR

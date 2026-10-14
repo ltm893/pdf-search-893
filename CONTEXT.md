@@ -30,7 +30,7 @@ Consumed by web-app-893 and personal forks such as dliv-web (Ancestry panel).
 
 ## What this stack imports (never creates or deletes)
 - Cognito User Pool — from `config.ts`
-- S3 docs bucket — from `config.ts` (CORS is updated for GET/HEAD/PUT/POST)
+- S3 docs bucket — from `config.ts` (CORS is updated for GET/HEAD/PUT/POST). `deploy.sh` creates `{id}-pdf-docs` when that bucket is missing. The stack imports it and does not delete it. Dropbox lists `{id}-private`.
 
 ## What this stack creates and retains
 - S3 extracts bucket `{id}-ancestry-extracts` — page extracts from the Ancestry viewer, deleted 7 days after upload
@@ -44,7 +44,7 @@ Consumed by web-app-893 and personal forks such as dliv-web (Ancestry panel).
 ```bash
 cd backend
 cp bin/config.example.ts bin/config.ts
-# set userPoolId and docsBucket
+# set userPoolId. docsBucket defaults to {id}-pdf-docs
 # id comes from the sibling cognito-s3-stack-893/base/bin/config.ts
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/pdf-folders

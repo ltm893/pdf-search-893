@@ -12,6 +12,7 @@ export const config = {
   // Cognito User Pool ID — from cognito-s3-stack-893 base_outputs.json
   userPoolId: "us-east-1_XXXXXXXXX",
 
-  // Existing S3 bucket of scanned PDFs — imported, never created or deleted.
-  docsBucket: "your-id-here-private",
+  // Archive PDFs (BOX001/file.pdf). deploy.sh creates {id}-pdf-docs when it is missing.
+  // The stack imports this bucket and does not delete it. Dropbox lists {id}-private.
+  docsBucket: "your-id-here-pdf-docs",
 };
