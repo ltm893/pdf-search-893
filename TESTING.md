@@ -43,8 +43,8 @@ Handler tests that build a presigned URL (`GET /documents`, `POST /uploads/parts
 
 | File | Tests |
 |---|---|
-| `lambda/startOcr/handler.test.mjs` | A new PDF calls `StartDocumentTextDetection` and writes `OCR_STARTED`. A PDF already in OCR is not sent again. |
-| `lambda/indexOcr/handler.test.mjs` | A succeeded job stores the page, Bedrock description, and vocab row. A failed job writes `OCR_FAILED`. A PDF that is already gone is not rewritten. |
+| `lambda/startOcr/handler.test.mjs` | A new PDF calls `StartDocumentTextDetection` and writes `OCR_STARTED`. A start error deletes the upload and writes no index row. A PDF already in OCR is not sent again. |
+| `lambda/indexOcr/handler.test.mjs` | A succeeded job stores the page, Bedrock description, and vocab row. A failed job deletes the PDF and its index rows. A PDF that is already gone is not rewritten. |
 | `lambda/searchApi/handler.test.mjs` | `GET /suggest` reads the `VOCAB` / `CORPUS` row and filters by prefix. `GET /documents` returns a presigned GET URL (1 hour) for the PDF key. `GET /search` lists documents across scan pages. `GET /search?q=` returns up to three snippets and skips other boxes. |
 | `lambda/unindex/handler.test.mjs` | A delete skips non-PDFs and internal prefixes. A PDF that is still in the bucket stays indexed. A missing PDF deletes its `DOC#`, `PAGE#`, and `JOB#` rows, including a second query page and a second 25-item batch. An unexpected bucket error is rethrown. |
 | `lambda/uploadApi/handler.test.mjs` | Multipart create, a presigned part URL (15 minutes), and complete with a quoted ETag. Extract list, a refreshed GET URL, delete-on-expiry, delete, and a 7-day first GET URL. |
@@ -56,7 +56,7 @@ These functions have no test, or only the path named above:
 - **Upload routes other than create, sign one part, complete, and extracts.** `DELETE /uploads` and `POST /uploads/abort` are untested. Extract list, GET, DELETE, and the 7-day POST URL are tested.
 - **`summarizeText` edge paths.** The index success test calls it once and uses the stubbed model text. Text shorter than 40 characters, an empty model reply, and the Nova fallback when Haiku is blocked are untested.
 - **Other index branches.** An SNS message with no S3 key, Textract `NextToken` pagination, a failed corpus read, and more than one 25-item DynamoDB batch.
-- **`startOcr` failure.** A Textract error landing in `failed`. Skipping `OCR_STARTED` and `READY` is tested.
+- **`startOcr` cleanup error.** A Textract start error is tested, including the S3 delete. Skipping `OCR_STARTED` and `READY` is tested. A failed discard after that error is not.
 - **`backend/lambda/indexOcr/backfill-describe.mjs`.** The one-shot vocab and description script.
 
 `.github/workflows/test.yml` runs `npm ci` and `npm test` on every pull request. Requiring that **test** check before a merge to `main` is pending GitHub Pro. These private repos cannot save a ruleset until then.

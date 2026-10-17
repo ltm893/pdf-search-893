@@ -2,8 +2,8 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { mockClient } from "aws-sdk-client-mock";
 import { TextractClient, GetDocumentTextDetectionCommand } from "@aws-sdk/client-textract";
-import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
-import { S3Client, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { S3Client, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 
 process.env.AWS_REGION = "us-east-1";
@@ -74,11 +74,15 @@ test("a succeeded Textract job stores the page, description, and vocab", async (
   assert.equal(meta.topWords[0].term, "church");
 });
 
-test("a failed Textract job is stored as OCR_FAILED and not indexed", async () => {
+test("a failed Textract job deletes the PDF and leaves no index row", async () => {
   textractMock.reset();
   ddbMock.reset();
   s3Mock.reset();
-  ddbMock.on(PutCommand).resolves({});
+  s3Mock.on(DeleteObjectCommand).resolves({});
+  ddbMock.on(QueryCommand).resolves({
+    Items: [{ pk: "DOC#BOX006/bad.pdf", sk: "META", jobId: "job-fail" }],
+  });
+  ddbMock.on(BatchWriteCommand).resolves({});
 
   const out = await handler({
     JobId: "job-fail",
@@ -89,11 +93,16 @@ test("a failed Textract job is stored as OCR_FAILED and not indexed", async () =
 
   assert.deepEqual(out, { indexed: 1 });
   assert.equal(textractMock.commandCalls(GetDocumentTextDetectionCommand).length, 0);
-  assert.equal(s3Mock.commandCalls(HeadObjectCommand).length, 0);
-  const meta = ddbMock.commandCalls(PutCommand)[0].args[0].input.Item;
-  assert.equal(meta.pk, "DOC#BOX006/bad.pdf");
-  assert.equal(meta.status, "OCR_FAILED");
-  assert.equal(meta.error, "bad pdf");
+  assert.equal(ddbMock.commandCalls(PutCommand).length, 0);
+  const deleted = s3Mock.commandCalls(DeleteObjectCommand)[0].args[0].input;
+  assert.equal(deleted.Bucket, "docs-bucket");
+  assert.equal(deleted.Key, "BOX006/bad.pdf");
+  const keys = ddbMock.commandCalls(BatchWriteCommand)[0].args[0].input
+    .RequestItems.IndexTable.map((row) => row.DeleteRequest.Key);
+  assert.deepEqual(keys, [
+    { pk: "DOC#BOX006/bad.pdf", sk: "META" },
+    { pk: "JOB#job-fail", sk: "META" },
+  ]);
 });
 
 test("indexing skips a PDF that is already gone", async () => {

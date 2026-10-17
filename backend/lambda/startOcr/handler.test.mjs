@@ -2,7 +2,8 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { mockClient } from "aws-sdk-client-mock";
 import { TextractClient, StartDocumentTextDetectionCommand } from "@aws-sdk/client-textract";
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 
 process.env.AWS_REGION = "us-east-1";
 process.env.AWS_ACCESS_KEY_ID = "AKIATEST";
@@ -16,6 +17,7 @@ process.env.TEXTRACT_TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:textract";
 process.env.TEXTRACT_ROLE_ARN = "arn:aws:iam::123456789012:role/textract";
 
 const textractMock = mockClient(TextractClient);
+const s3Mock = mockClient(S3Client);
 const ddbMock = mockClient(DynamoDBDocumentClient);
 
 let handler;
@@ -53,6 +55,32 @@ test("a new PDF starts Textract and records OCR_STARTED", async () => {
   assert.equal(doc.jobId, "job-123");
   assert.equal(job.s3Key, "BOX006/record.pdf");
   assert.equal(job.jobId, "job-123");
+});
+
+test("a Textract start error deletes the upload and writes no index row", async () => {
+  textractMock.reset();
+  ddbMock.reset();
+  s3Mock.reset();
+  ddbMock.on(GetCommand).resolves({});
+  textractMock.on(StartDocumentTextDetectionCommand).rejects(Object.assign(new Error("bad pdf"), {
+    name: "UnsupportedDocumentException",
+  }));
+  s3Mock.on(DeleteObjectCommand).resolves({});
+  ddbMock.on(BatchWriteCommand).resolves({});
+
+  const out = await handler(pdfEvent);
+
+  assert.deepEqual(out.started, []);
+  assert.equal(out.failed.length, 1);
+  assert.equal(out.failed[0].key, "BOX006/record.pdf");
+  assert.equal(out.failed[0].error, "UnsupportedDocumentException");
+  assert.equal(ddbMock.commandCalls(PutCommand).length, 0);
+  const deleted = s3Mock.commandCalls(DeleteObjectCommand)[0].args[0].input;
+  assert.equal(deleted.Bucket, "docs-bucket");
+  assert.equal(deleted.Key, "BOX006/record.pdf");
+  const keys = ddbMock.commandCalls(BatchWriteCommand)[0].args[0].input
+    .RequestItems.IndexTable.map((row) => row.DeleteRequest.Key);
+  assert.deepEqual(keys, [{ pk: "DOC#BOX006/record.pdf", sk: "META" }]);
 });
 
 test("a PDF already in OCR is not sent to Textract again", async () => {

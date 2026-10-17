@@ -1,8 +1,9 @@
 "use strict";
 
 import { TextractClient, StartDocumentTextDetectionCommand } from "@aws-sdk/client-textract";
+import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, BatchWriteCommand, PutCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
 import {
   docPk,
   filenameFromKey,
@@ -14,6 +15,7 @@ import {
 } from "./events.mjs";
 
 const textract = new TextractClient({});
+const s3 = new S3Client({});
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
 const DOCS_BUCKET = process.env.DOCS_BUCKET;
@@ -42,6 +44,7 @@ export const handler = async (event) => {
       continue;
     }
 
+    let jobId = "";
     try {
       const job = await textract.send(new StartDocumentTextDetectionCommand({
         DocumentLocation: { S3Object: { Bucket: DOCS_BUCKET, Name: key } },
@@ -51,6 +54,7 @@ export const handler = async (event) => {
         },
         JobTag: jobTagFromKey(key),
       }));
+      jobId = job.JobId || "";
 
       const now = new Date().toISOString();
       await ddb.send(new PutCommand({
@@ -78,10 +82,28 @@ export const handler = async (event) => {
       }));
       started.push({ key, jobId: job.JobId });
     } catch (err) {
-      console.error("OCR start failed", key, err);
+      console.error("OCR start failed, discarding upload", key, err);
+      try {
+        await discardUpload(key, jobId);
+      } catch (cleanupErr) {
+        console.error("discard failed upload", key, cleanupErr);
+      }
       failed.push({ key, error: err?.name || "Error", message: err?.message || String(err) });
     }
   }
 
   return { started, skipped, failed };
 };
+
+async function discardUpload(key, jobId) {
+  if (DOCS_BUCKET && key) {
+    await s3.send(new DeleteObjectCommand({ Bucket: DOCS_BUCKET, Key: key }));
+  }
+  const keys = [{ pk: docPk(key), sk: "META" }];
+  if (jobId) keys.push({ pk: `JOB#${jobId}`, sk: "META" });
+  await ddb.send(new BatchWriteCommand({
+    RequestItems: {
+      [INDEX_TABLE]: keys.map((Key) => ({ DeleteRequest: { Key } })),
+    },
+  }));
+}

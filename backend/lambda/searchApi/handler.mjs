@@ -71,6 +71,7 @@ async function listDocuments() {
   } while (ExclusiveStartKey);
 
   return items
+    .filter((it) => it.status !== "OCR_FAILED")
     .map((it) => ({
       key: it.s3Key,
       folder: it.folder || folderFromKey(it.s3Key || ""),

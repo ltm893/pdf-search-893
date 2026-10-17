@@ -2,8 +2,8 @@
 
 import { TextractClient, GetDocumentTextDetectionCommand } from "@aws-sdk/client-textract";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
-import { S3Client, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { S3Client, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { summarizeText } from "./summarize.mjs";
 import {
   VOCAB_PK, CORPUS_SK, EMPTY_OCR_DESCRIPTION, MIN_TEXT_CHARS, TOP_WORDS_N,
@@ -28,12 +28,8 @@ export const handler = async (event) => {
       continue;
     }
     if (msg.Status && msg.Status !== "SUCCEEDED") {
-      console.warn("Textract job not succeeded", msg.JobId, msg.Status);
-      await putMeta(s3Key, {
-        status: "OCR_FAILED",
-        jobId: msg.JobId,
-        error: msg.StatusMessage || msg.Status,
-      });
+      console.warn("Textract job not succeeded, discarding upload", msg.JobId, msg.Status, s3Key);
+      await discardFailedUpload(s3Key, msg.JobId);
       continue;
     }
     await indexJob(msg.JobId, s3Key);
@@ -142,6 +138,61 @@ async function incrementCorpus(counts) {
       updatedAt: new Date().toISOString(),
     },
   }));
+}
+
+async function discardFailedUpload(s3Key, jobId) {
+  await deleteObject(s3Key);
+  const keys = [];
+  if (s3Key) {
+    const items = await queryDocItems(s3Key);
+    for (const it of items) keys.push({ pk: it.pk, sk: it.sk });
+    const metaJob = items.find((it) => it.sk === "META")?.jobId;
+    if (metaJob) keys.push({ pk: `JOB#${metaJob}`, sk: "META" });
+  }
+  if (jobId) keys.push({ pk: `JOB#${jobId}`, sk: "META" });
+  await batchDelete(dedupeKeys(keys));
+}
+
+async function deleteObject(key) {
+  if (!DOCS_BUCKET || !key) return;
+  await s3.send(new DeleteObjectCommand({ Bucket: DOCS_BUCKET, Key: key }));
+}
+
+async function queryDocItems(key) {
+  const items = [];
+  let ExclusiveStartKey;
+  do {
+    const resp = await ddb.send(new QueryCommand({
+      TableName: INDEX_TABLE,
+      KeyConditionExpression: "pk = :pk",
+      ExpressionAttributeValues: { ":pk": `DOC#${key}` },
+      ExclusiveStartKey,
+    }));
+    items.push(...(resp.Items ?? []));
+    ExclusiveStartKey = resp.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return items;
+}
+
+function dedupeKeys(keys) {
+  const seen = new Set();
+  return keys.filter((key) => {
+    const id = `${key.pk}\0${key.sk}`;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+async function batchDelete(keys) {
+  for (let i = 0; i < keys.length; i += 25) {
+    const chunk = keys.slice(i, i + 25);
+    await ddb.send(new BatchWriteCommand({
+      RequestItems: {
+        [INDEX_TABLE]: chunk.map((Key) => ({ DeleteRequest: { Key } })),
+      },
+    }));
+  }
 }
 
 async function putMeta(s3Key, extra) {

@@ -85,11 +85,19 @@ test("GET /search lists indexed documents across scan pages", async () => {
       };
     }
     return {
-      Items: [{
-        s3Key: "BOX002/alpha.pdf",
-        filename: "alpha.pdf",
-        status: "OCR_STARTED",
-      }],
+      Items: [
+        {
+          s3Key: "BOX002/alpha.pdf",
+          filename: "alpha.pdf",
+          status: "OCR_STARTED",
+        },
+        {
+          s3Key: "BOX016/not-a-pdf.pdf",
+          folder: "BOX016",
+          filename: "not-a-pdf.pdf",
+          status: "OCR_FAILED",
+        },
+      ],
     };
   });
 
