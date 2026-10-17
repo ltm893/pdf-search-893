@@ -5,6 +5,9 @@ import {
   S3Client,
   CreateMultipartUploadCommand,
   CompleteMultipartUploadCommand,
+  ListObjectsV2Command,
+  HeadObjectCommand,
+  DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 
 process.env.AWS_REGION = "us-east-1";
@@ -14,6 +17,7 @@ delete process.env.AWS_PROFILE;
 delete process.env.AWS_SESSION_TOKEN;
 process.env.AWS_EC2_METADATA_DISABLED = "true";
 process.env.DOCS_BUCKET = "docs-bucket";
+process.env.EXTRACTS_BUCKET = "extracts-bucket";
 
 const s3Mock = mockClient(S3Client);
 
@@ -73,4 +77,108 @@ test("multipart upload creates, signs a part, and completes", async () => {
   assert.deepEqual(completeInput.MultipartUpload.Parts, [
     { PartNumber: 1, ETag: '"abc"' },
   ]);
+});
+
+const PAGE_KEY = "BOX002/0002_record-p10-20261007T191250Z.jpg";
+const NEWER_KEY = "BOX004/0005-p40-20261007T200000Z.jpg";
+
+test("GET /extracts lists saved pages and skips expired or unparsed keys", async () => {
+  s3Mock.reset();
+  s3Mock.on(ListObjectsV2Command).callsFake((input) => {
+    if (!input.ContinuationToken) {
+      return {
+        Contents: [
+          { Key: "BOX002/notes.txt", LastModified: new Date() },
+          {
+            Key: "BOX002/old-p1-20260901T000000Z.jpg",
+            LastModified: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+          },
+          { Key: PAGE_KEY, LastModified: new Date(Date.now() - 2 * 60 * 60 * 1000) },
+        ],
+        IsTruncated: true,
+        NextContinuationToken: "next",
+      };
+    }
+    return {
+      Contents: [{ Key: NEWER_KEY, LastModified: new Date(Date.now() - 60 * 60 * 1000) }],
+      IsTruncated: false,
+    };
+  });
+
+  const listed = await handler({ httpMethod: "GET", resource: "/extracts" });
+  assert.equal(listed.statusCode, 200);
+  const body = JSON.parse(listed.body);
+  assert.deepEqual(body.extracts.map((item) => item.key), [NEWER_KEY, PAGE_KEY]);
+  assert.equal(body.extracts[0].page, 40);
+  assert.equal(body.extracts[0].folder, "BOX004");
+  assert.equal(body.extracts[1].filename, "0002_record.pdf");
+});
+
+test("GET /extracts?key= signs the time left and deletes an expired extract", async () => {
+  s3Mock.reset();
+  s3Mock.on(HeadObjectCommand).resolves({
+    LastModified: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000),
+  });
+  const fresh = await handler({
+    httpMethod: "GET",
+    resource: "/extracts",
+    queryStringParameters: { key: PAGE_KEY },
+  });
+  assert.equal(fresh.statusCode, 200);
+  const freshBody = JSON.parse(fresh.body);
+  const expires = Number(new URL(freshBody.url).searchParams.get("X-Amz-Expires"));
+  assert.ok(Math.abs(expires - 24 * 60 * 60) <= 2, `expires ${expires}`);
+  assert.equal(s3Mock.commandCalls(DeleteObjectCommand).length, 0);
+
+  s3Mock.reset();
+  s3Mock.on(HeadObjectCommand).resolves({
+    LastModified: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+  });
+  s3Mock.on(DeleteObjectCommand).resolves({});
+  const expired = await handler({
+    httpMethod: "GET",
+    resource: "/extracts",
+    queryStringParameters: { key: PAGE_KEY },
+  });
+  assert.equal(expired.statusCode, 404);
+  assert.equal(s3Mock.commandCalls(DeleteObjectCommand)[0].args[0].input.Key, PAGE_KEY);
+});
+
+test("DELETE /extracts removes one page and rejects a missing or non-image key", async () => {
+  s3Mock.reset();
+  s3Mock.on(DeleteObjectCommand).resolves({});
+  const removed = await handler({
+    httpMethod: "DELETE",
+    resource: "/extracts",
+    queryStringParameters: { key: PAGE_KEY },
+  });
+  assert.equal(removed.statusCode, 200);
+  assert.deepEqual(JSON.parse(removed.body), { key: PAGE_KEY, deleted: true });
+  assert.equal(s3Mock.commandCalls(DeleteObjectCommand)[0].args[0].input.Bucket, "extracts-bucket");
+
+  const missing = await handler({ httpMethod: "DELETE", resource: "/extracts" });
+  assert.equal(missing.statusCode, 400);
+
+  const pdf = await handler({
+    httpMethod: "DELETE",
+    resource: "/extracts",
+    queryStringParameters: { key: "BOX002/0002_record.pdf" },
+  });
+  assert.equal(pdf.statusCode, 400);
+});
+
+test("POST /extracts signs the first GET URL for 7 days", async () => {
+  s3Mock.reset();
+  const created = await handler({
+    httpMethod: "POST",
+    resource: "/extracts",
+    body: { sourceKey: "BOX002/0002_record.pdf", page: 10, contentType: "image/jpeg" },
+  });
+  assert.equal(created.statusCode, 200);
+  const body = JSON.parse(created.body);
+  assert.equal(body.expiresIn, 7 * 24 * 60 * 60);
+  assert.equal(body.page, 10);
+  assert.match(body.key, /^BOX002\/0002_record-p10-\d{8}T\d{6}Z\.jpg$/);
+  assert.equal(new URL(body.getUrl).searchParams.get("X-Amz-Expires"), String(7 * 24 * 60 * 60));
+  assert.equal(new URL(body.getUrl).hostname, "extracts-bucket.s3.us-east-1.amazonaws.com");
 });

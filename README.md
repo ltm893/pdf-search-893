@@ -1,6 +1,6 @@
 # pdf-search-893
 
-CDK add-on that OCRs scanned PDFs in an existing **S3 bucket** (Amazon Textract) and serves a **Cognito-protected search API**. Intended to sit beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**.
+CDK add-on that intakes PDFs with a multipart upload into an existing **S3 bucket**, OCRs them with Amazon Textract, and serves a **Cognito-protected search API**. Intended to sit beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**.
 
 Amplify is **not** used for this backend — run **`deploy.sh`**. The website (web-app-893 / dliv-web) is a consumer.
 
@@ -13,8 +13,10 @@ Amplify is **not** used for this backend — run **`deploy.sh`**. The website (w
 - **`POST /uploads`** — start multipart PDF upload into the docs bucket
 - **`POST /uploads/parts`** — presigned UploadPart URLs
 - **`POST /uploads/complete`** / **`POST /uploads/abort`**
-- **`POST /extracts`** — presigned PUT for a JPEG/PNG page extract (dedicated extracts bucket) plus a 7-day GET URL
-- **`GET /extracts?key=`** — re-issue a 7-day presigned GET for an existing extract
+- **`POST /extracts`** — presigned PUT for one JPEG/PNG page extract, plus a 7-day GET URL
+- **`GET /extracts`** — list saved extract pages (box, PDF, page, date)
+- **`GET /extracts?key=`** — presigned GET for the time an extract has left. A request after 7 days deletes the object and returns 404
+- **`DELETE /extracts?key=`** — delete one extract page
 - **`DELETE /uploads?key=`** — delete a PDF from the docs bucket (Ancestry Remove); Object Deleted then unindexes it
 - After OCR, Haiku writes a short `description` onto each document
 - New PDFs in the docs bucket start OCR automatically (S3 → EventBridge)
@@ -68,6 +70,34 @@ sequenceDiagram
 
 Statuses on the document META row: missing (not in the index yet) → `OCR_STARTED` → `READY` (or `OCR_FAILED`). Textract does not report percent complete.
 
+## Summaries
+
+When Textract succeeds, `indexOcr` stores each page’s line text, then asks Amazon Bedrock for a short description. That string is saved on the document META row as `description`.
+
+1. Page text is joined in page order. Each page is already clipped at 350,000 characters.
+2. The model sees only the first **8,000** characters of that text.
+3. The prompt asks for 1–2 sentences for a family archive, including names, places, dates, and churches, with no preamble.
+4. The model is Claude 3 Haiku (`BEDROCK_MODEL_ID`). If that model is blocked, the call retries on Amazon Nova Lite (`BEDROCK_FALLBACK_MODEL_ID`). The reply is limited to **120 tokens**.
+5. The saved description is cut at **600** characters. If the model returns nothing, or the call fails, the first **180** characters of the OCR text are stored instead. Fewer than **40** characters of OCR stores `Scanned images; little readable text.`
+
+`GET /search` with no query returns this `description`. In Ancestry **Browse Archives**, the paragraph under the selected PDF is that whole stored string. There is no longer copy behind a click.
+
+`GET /search?q=` does not return the summary. Each hit is a page snippet of about 180 characters around the match (up to 3 pages). Clicking that line opens the PDF on that page.
+
+`backfill-describe.sh` writes descriptions for READY documents that do not have one yet. `backfill-describe.sh --force` replaces descriptions that are already stored. Changing the limits above does not rewrite existing PDFs until that script runs.
+
+## Extracts
+
+An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Extract** opens an overlay for **Pages** (a from–to range) or **Entire PDF**. With those pages set, the same **Extract** button saves them. **Clipboard** in the overlay copies the shareable link. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
+
+The object key is `{folder}/{filename}-p{page}-{stamp}.jpg`. `folder` is the first path segment of the source PDF, and `filename` is the PDF name without `.pdf`. `stamp` is the upload time (`YYYYMMDDTHHMMSSZ`). Nested PDF paths keep only that filename. Because each page gets its own stamp, the bucket cannot group a multi-page extract back into one batch. **Show all extracts** is one row per page: box, PDF, page, and date, newest first. `GET /extracts` builds that list from key names. Keys that do not match this pattern are skipped. There is no extract table in DynamoDB.
+
+**Clipboard** copies an `extract.html` link. The hash is a base64url JSON list of `{url, key}` items, including a multi-page extract. Anyone with that link can view and print the images. The link does not require a sign-in. Creating, listing, refreshing, and deleting still require a Cognito JWT. **Show all extracts** copies that same link for one saved page. If the browser refuses the clipboard, the link is shown in a text box instead. A link made before keys were stored can still be opened, but **Remove** on that page cannot tell which object to delete. Remove it from **Show all extracts**.
+
+An extract lasts 7 days from upload (`EXTRACT_TTL_SECONDS`). `POST /extracts` signs the first GET URL for that full window. A later `GET /extracts?key=` signs only the seconds still left. At 7 days that GET deletes the object and returns 404. The bucket lifecycle rule is the same 7 days. Lifecycle runs about once a day, so an object nobody requests can remain until that run. **Remove** in **Show all extracts** deletes the checked pages. Check one page, several pages, or **All**. **Remove** on the print page deletes that link's pages. Both call `DELETE /extracts?key=` immediately. The print page asks for an Ancestry sign-in before it deletes, so a person who only has the link can view and print but not remove the pages.
+
+Deleting the source PDF does not delete its extracts. They stay until **Remove** or the 7-day lifetime.
+
 ## What happens when a PDF is deleted
 
 Deleting a PDF from the docs bucket (Ancestry **Remove**, CLI, console, or any other S3 delete) fires **Object Deleted**. `unindex` removes that document from DynamoDB so Ancestry search/browse no longer lists it.
@@ -95,21 +125,22 @@ sequenceDiagram
   end
 ```
 
-This does **not** subtract terms from the `VOCAB` rollup (suggest can still mention words from a removed PDF until a corpus rebuild). Page extracts in the extracts bucket are left in place.
+This does **not** subtract terms from the `VOCAB` rollup (suggest can still mention words from a removed PDF until a corpus rebuild). Deleting a PDF leaves its page extracts in place until **Remove** or the 7-day lifetime.
 
 ## Prerequisites
 
 - AWS account, CLI configured
 - Node.js 18+
 - An existing **Cognito User Pool**
-- An existing **S3 bucket** of PDFs
+- An archive **S3 bucket**. `docsBucket` defaults to `{id}-pdf-docs`. `deploy.sh` creates that bucket when it is missing, then the stack imports it. Point `docsBucket` at an existing archive bucket to use that bucket. Dropbox lists `{id}-private`.
 
 ## Quick start
 
 ```bash
 cd pdf-search-893/backend
 cp bin/config.example.ts bin/config.ts
-# set id, awsRegion, userPoolId, docsBucket
+# set userPoolId. docsBucket defaults to {id}-pdf-docs.
+# id comes from cognito-s3-stack-893/base/bin/config.ts
 
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/local-pdf-folders   # optional upload + OCR
@@ -123,6 +154,8 @@ cp bin/config.example.ts bin/config.ts
 ## Testing
 
 Unit and handler tests run locally with no AWS account. The deployed status checks in `verify.sh` are separate.
+
+`.github/workflows/test.yml` runs `npm test` on pull requests. Requiring that **test** check before a merge to `main` is pending GitHub Pro. These private repos cannot save a ruleset until then.
 
 ```bash
 cd pdf-search-893/backend

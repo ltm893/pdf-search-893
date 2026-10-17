@@ -25,15 +25,15 @@ Consumed by web-app-893 and personal forks such as dliv-web (Ancestry panel).
 - Lambda: **unindex** — Object Deleted → drop DOC/PAGE/JOB rows
 - Lambda: **searchApi** — GET /search, GET /documents, GET /suggest
 - Lambda: **uploadApi** — POST /uploads*, POST/GET /extracts
-- S3 extracts bucket (`{id}-ancestry-extracts`, retained)
+- S3 extracts bucket (`{id}-ancestry-extracts`, retained; each object expires after 7 days)
 - SNS topic + EventBridge rule for new PDFs
 
 ## What this stack imports (never creates or deletes)
 - Cognito User Pool — from `config.ts`
-- S3 docs bucket — from `config.ts` (CORS is updated for GET/HEAD/PUT/POST)
+- S3 docs bucket — from `config.ts` (CORS is updated for GET/HEAD/PUT/POST). `deploy.sh` creates `{id}-pdf-docs` when that bucket is missing. The stack imports it and does not delete it. Dropbox lists `{id}-private`.
 
 ## What this stack creates and retains
-- S3 extracts bucket `{id}-ancestry-extracts` — page extracts from the Ancestry viewer
+- S3 extracts bucket `{id}-ancestry-extracts` — page extracts from the Ancestry viewer, deleted 7 days after upload
 
 ## Personal deployment (dliv.com)
 - Stack: `PdfSearchStack-pdfsearch893`
@@ -44,7 +44,8 @@ Consumed by web-app-893 and personal forks such as dliv-web (Ancestry panel).
 ```bash
 cd backend
 cp bin/config.example.ts bin/config.ts
-# edit config.ts
+# set userPoolId. docsBucket defaults to {id}-pdf-docs
+# id comes from the sibling cognito-s3-stack-893/base/bin/config.ts
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/pdf-folders
 ./scripts/verify.sh --email you@example.com --password 'yourpassword'
@@ -63,8 +64,10 @@ Writes `pdf_search_outputs.json` at repo root (gitignored).
 | POST | /uploads/parts | Presigned UploadPart URLs (`key`, `uploadId`, `partNumber` or `partNumbers`) |
 | POST | /uploads/complete | Finish multipart ingest (`key`, `uploadId`, `parts`) |
 | POST | /uploads/abort | Abort multipart ingest |
-| POST | /extracts | Presigned PUT for a page extract plus a 7-day GET URL (`sourceKey`, `page`, `contentType`) |
-| GET | /extracts?key= | Re-issue a 7-day presigned GET for an extract |
+| POST | /extracts | Presigned PUT for a page extract plus a 7-day GET URL (`sourceKey`, `page`, `contentType`). The object is deleted 7 days after upload |
+| GET | /extracts | List saved extract pages |
+| GET | /extracts?key= | Presigned GET for the time the extract has left. After 7 days the object is deleted and the route returns 404 |
+| DELETE | /extracts?key= | Delete one extract page |
 
 ## Structure
 ```

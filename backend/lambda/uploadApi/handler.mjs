@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,
   CompleteMultipartUploadCommand,
@@ -14,7 +15,10 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   completeParts,
+  EXTRACT_TTL_SECONDS,
   extractObjectKey,
+  extractSecondsRemaining,
+  parseExtractKey,
   isImageContentType,
   partNumbersFromBody,
   safeDocsKey,
@@ -25,7 +29,6 @@ const s3 = new S3Client({});
 const DOCS_BUCKET = process.env.DOCS_BUCKET;
 const EXTRACTS_BUCKET = process.env.EXTRACTS_BUCKET;
 const PUT_EXPIRES = 900;
-const GET_EXPIRES = 7 * 24 * 60 * 60;
 
 export const handler = async (event) => {
   try {
@@ -35,10 +38,14 @@ export const handler = async (event) => {
 
     if (method === "GET" && resource.endsWith("/extracts")) {
       const key = event.queryStringParameters?.key ?? "";
+      if (!String(key).trim()) return await listExtracts();
       return await signExtractGet(key);
     }
     if (method === "POST" && resource.endsWith("/extracts")) {
       return await presignExtract(body);
+    }
+    if (method === "DELETE" && resource.endsWith("/extracts")) {
+      return await deleteExtract(event.queryStringParameters?.key);
     }
     if (method === "DELETE" && resource.endsWith("/uploads")) {
       return await deletePdf(event.queryStringParameters?.key);
@@ -98,7 +105,7 @@ async function presignExtract(body) {
     }),
     { expiresIn: PUT_EXPIRES }
   );
-  const getUrl = await signExtractGetUrl(key);
+  const getUrl = await signExtractGetUrl(key, EXTRACT_TTL_SECONDS);
   const page = Math.floor(Number(body.page));
   return respond(200, {
     url: putUrl,
@@ -107,8 +114,50 @@ async function presignExtract(body) {
     contentType,
     sourceKey,
     page,
-    expiresIn: GET_EXPIRES,
+    expiresIn: EXTRACT_TTL_SECONDS,
   });
+}
+
+async function listExtracts() {
+  if (!EXTRACTS_BUCKET) {
+    const err = new Error("extracts bucket is not configured");
+    err.statusCode = 500;
+    throw err;
+  }
+  const extracts = [];
+  let ContinuationToken;
+  do {
+    const resp = await s3.send(new ListObjectsV2Command({
+      Bucket: EXTRACTS_BUCKET,
+      ContinuationToken,
+    }));
+    for (const obj of resp.Contents || []) {
+      const parsed = parseExtractKey(obj.Key);
+      if (!parsed) continue;
+      if (extractSecondsRemaining(obj.LastModified) === 0) continue;
+      extracts.push({
+        key: parsed.key,
+        folder: parsed.folder,
+        filename: parsed.filename,
+        page: parsed.page,
+        createdAt: obj.LastModified?.toISOString?.() || parsed.createdAt,
+      });
+    }
+    ContinuationToken = resp.IsTruncated ? resp.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+  extracts.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return respond(200, { extracts });
+}
+
+async function deleteExtract(rawKey) {
+  if (!EXTRACTS_BUCKET) {
+    const err = new Error("extracts bucket is not configured");
+    err.statusCode = 500;
+    throw err;
+  }
+  const key = safeExtractKey(decodeURIComponent(rawKey ?? ""));
+  await s3.send(new DeleteObjectCommand({ Bucket: EXTRACTS_BUCKET, Key: key }));
+  return respond(200, { key, deleted: true });
 }
 
 async function signExtractGet(rawKey) {
@@ -118,8 +167,9 @@ async function signExtractGet(rawKey) {
     throw err;
   }
   const key = safeExtractKey(decodeURIComponent(rawKey || ""));
+  let head;
   try {
-    await s3.send(new HeadObjectCommand({ Bucket: EXTRACTS_BUCKET, Key: key }));
+    head = await s3.send(new HeadObjectCommand({ Bucket: EXTRACTS_BUCKET, Key: key }));
   } catch (err) {
     const status = err?.$metadata?.httpStatusCode;
     if (status === 404 || err?.name === "NotFound" || err?.name === "NoSuchKey") {
@@ -129,18 +179,26 @@ async function signExtractGet(rawKey) {
     }
     throw err;
   }
-  const getUrl = await signExtractGetUrl(key);
-  return respond(200, { url: getUrl, key, expiresIn: GET_EXPIRES });
+  const expiresIn = extractSecondsRemaining(head.LastModified);
+  if (expiresIn === 0) {
+    await s3.send(new DeleteObjectCommand({ Bucket: EXTRACTS_BUCKET, Key: key }));
+    const missing = new Error("extract not found");
+    missing.statusCode = 404;
+    throw missing;
+  }
+  const ttl = expiresIn ?? EXTRACT_TTL_SECONDS;
+  const getUrl = await signExtractGetUrl(key, ttl);
+  return respond(200, { url: getUrl, key, expiresIn: ttl });
 }
 
-async function signExtractGetUrl(key) {
+async function signExtractGetUrl(key, expiresIn) {
   return getSignedUrl(
     s3,
     new GetObjectCommand({
       Bucket: EXTRACTS_BUCKET,
       Key: key,
     }),
-    { expiresIn: GET_EXPIRES }
+    { expiresIn }
   );
 }
 

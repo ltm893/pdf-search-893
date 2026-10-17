@@ -5,7 +5,7 @@
 # Idempotent:
 #   - Cognito app client: checked by name, created only if missing
 #   - API Gateway:        checked by name, imports real logical ID if found
-#   - S3 docs bucket:     imported by name; CORS updated for multipart PUT
+#   - S3 docs bucket:     created as {id}-pdf-docs when missing, then imported
 #   - S3 extracts bucket: created once and retained
 #
 # Usage:
@@ -16,7 +16,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${BACKEND_DIR}/.." && pwd)"
-CONFIG_FILE="${BACKEND_DIR}/bin/config.ts"
+CONFIG_FILE="${PDF_CONFIG_FILE:-${BACKEND_DIR}/bin/config.ts}"
 
 echo ""
 echo "╔══════════════════════════════════════════════╗"
@@ -31,15 +31,84 @@ if [ ! -f "$CONFIG_FILE" ]; then
   exit 1
 fi
 
-CONFIG_ID=$(grep -E '^\s+id:' "$CONFIG_FILE" | head -1 | sed 's/.*"\(.*\)".*/\1/')
-AWS_REGION=$(grep -E '^\s+awsRegion:' "$CONFIG_FILE" | head -1 | sed 's/.*"\(.*\)".*/\1/')
-USER_POOL_ID=$(grep -E '^\s+userPoolId:' "$CONFIG_FILE" | head -1 | sed 's/.*"\(.*\)".*/\1/')
-DOCS_BUCKET=$(grep -E '^\s+docsBucket:' "$CONFIG_FILE" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+config_field() {
+  grep -E "^[[:space:]]+$2:" "$1" | head -1 | sed 's/.*"\([^"]*\)".*/\1/'
+}
+BASE_CONFIG="${BASE_CONFIG_PATH:-${REPO_ROOT}/../cognito-s3-stack-893/base/bin/config.ts}"
+LOCAL_ID=$(config_field "$CONFIG_FILE" id)
+if [ -n "$LOCAL_ID" ] && [ "$LOCAL_ID" != "your-id-here" ]; then
+  CONFIG_ID="$LOCAL_ID"
+  ID_FROM="this config.ts"
+else
+  if [ ! -f "$BASE_CONFIG" ]; then
+    echo "  ❌ id comes from cognito-s3-stack-893/base/bin/config.ts."
+    echo "     Not found at: $BASE_CONFIG"
+    echo "     Set BASE_CONFIG_PATH if that repo is not a sibling."
+    exit 1
+  fi
+  CONFIG_ID=$(config_field "$BASE_CONFIG" id)
+  ID_FROM="$BASE_CONFIG"
+fi
+AWS_REGION=$(config_field "$CONFIG_FILE" awsRegion)
+if [ -z "$AWS_REGION" ] && [ -f "$BASE_CONFIG" ]; then
+  AWS_REGION=$(config_field "$BASE_CONFIG" awsRegion)
+fi
+USER_POOL_ID=$(config_field "$CONFIG_FILE" userPoolId)
+DOCS_BUCKET=$(config_field "$CONFIG_FILE" docsBucket)
 
-if [ -z "$CONFIG_ID" ] || [ -z "$AWS_REGION" ] || [ -z "$USER_POOL_ID" ]; then
-  echo "  ❌ Could not read required values from config.ts."
+if [ -z "$CONFIG_ID" ] || [ "$CONFIG_ID" = "your-id-here" ] || [ -z "$AWS_REGION" ] || [ -z "$USER_POOL_ID" ]; then
+  echo "  ❌ Could not read id, region, and userPoolId."
+  echo "     id is set in the base config.ts. userPoolId stays in this config.ts."
   exit 1
 fi
+
+if [ -z "$DOCS_BUCKET" ] || [[ "$DOCS_BUCKET" == your-id-here* ]]; then
+  echo "  ❌ Set docsBucket to ${CONFIG_ID}-pdf-docs."
+  exit 1
+fi
+
+docs_bucket_is_dropbox() {
+  local dropbox_config="${REPO_ROOT}/../dropbox-893/backend/bin/config.ts"
+  local field value
+  if [ "$DOCS_BUCKET" = "${CONFIG_ID}-private" ] || [ "$DOCS_BUCKET" = "${CONFIG_ID}-public" ]; then
+    return 0
+  fi
+  if [ ! -f "$dropbox_config" ]; then
+    return 1
+  fi
+  for field in privateBucket publicBucket; do
+    value="$(config_field "$dropbox_config" "$field")"
+    if [ -n "$value" ] && [ "$DOCS_BUCKET" = "$value" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if docs_bucket_is_dropbox; then
+  echo "  ❌ Archive boxes use ${CONFIG_ID}-pdf-docs."
+  echo "     docsBucket is ${DOCS_BUCKET}, and Dropbox lists that bucket."
+  exit 1
+fi
+
+ensure_docs_bucket() {
+  if aws s3api head-bucket --bucket "$DOCS_BUCKET" --region "$AWS_REGION" >/dev/null 2>&1; then
+    echo "  ✅ Archive bucket exists: $DOCS_BUCKET"
+    return 0
+  fi
+  echo "  Creating archive bucket: $DOCS_BUCKET"
+  if [ "$AWS_REGION" = "us-east-1" ]; then
+    aws s3api create-bucket --bucket "$DOCS_BUCKET" --region "$AWS_REGION"
+  else
+    aws s3api create-bucket --bucket "$DOCS_BUCKET" --region "$AWS_REGION" \
+      --create-bucket-configuration "LocationConstraint=${AWS_REGION}"
+  fi
+  aws s3api put-public-access-block --bucket "$DOCS_BUCKET" --region "$AWS_REGION" \
+    --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  aws s3api put-bucket-encryption --bucket "$DOCS_BUCKET" --region "$AWS_REGION" \
+    --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"},"BucketKeyEnabled":true}]}'
+  echo "  ✅ Archive bucket created: $DOCS_BUCKET"
+}
 
 STACK_NAME="PdfSearchStack-${CONFIG_ID}"
 CLIENT_NAME="${CONFIG_ID}-pdf-search-client"
@@ -47,7 +116,7 @@ API_NAME="${CONFIG_ID}-pdf-search-api"
 
 echo "  Stack:     $STACK_NAME"
 echo "  Region:    $AWS_REGION"
-echo "  ID prefix: $CONFIG_ID"
+echo "  ID prefix: $CONFIG_ID ($ID_FROM)"
 echo "  User Pool: $USER_POOL_ID"
 echo "  Bucket:    $DOCS_BUCKET"
 echo ""
@@ -116,12 +185,14 @@ if [ -n "$EXISTING_API_ID" ]; then
 else
   echo "    API Gateway:     will be created by CDK"
 fi
-echo "    S3 docs bucket:  $DOCS_BUCKET (imported; CORS updated for upload)"
-echo "    S3 extracts:     ${CONFIG_ID}-ancestry-extracts (created, retained)"
+echo "    S3 docs bucket:  $DOCS_BUCKET (created when missing, then imported)"
+echo "    S3 extracts:     ${CONFIG_ID}-ancestry-extracts (created, retained; objects expire after 7 days)"
 echo "    DynamoDB:        ${CONFIG_ID}-pdf-search-index"
 echo ""
 read -p "  Proceed? (y/n): " CONFIRM
 if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then echo "  Cancelled."; exit 0; fi
+
+ensure_docs_bucket
 
 cd "$BACKEND_DIR"
 [ ! -d "node_modules" ] && npm install
