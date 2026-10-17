@@ -68,7 +68,7 @@ sequenceDiagram
   Note over Browser: catalog refreshes; search can find the PDF
 ```
 
-Statuses on the document META row: missing (not in the index yet) → `OCR_STARTED` → `READY` (or `OCR_FAILED`). Textract does not report percent complete.
+Statuses on the document META row: missing (not in the index yet) → `OCR_STARTED` → `READY`. If Textract cannot read the PDF, the upload is deleted and no index row is kept, so the file does not appear in a box. Textract does not report percent complete.
 
 ## Summaries
 
