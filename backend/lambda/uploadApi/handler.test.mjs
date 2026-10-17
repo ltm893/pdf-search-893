@@ -93,14 +93,14 @@ test("GET /extracts lists saved pages and skips expired or unparsed keys", async
             Key: "BOX002/old-p1-20260901T000000Z.jpg",
             LastModified: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
           },
-          { Key: PAGE_KEY, LastModified: new Date("2026-10-07T19:12:50Z") },
+          { Key: PAGE_KEY, LastModified: new Date(Date.now() - 2 * 60 * 60 * 1000) },
         ],
         IsTruncated: true,
         NextContinuationToken: "next",
       };
     }
     return {
-      Contents: [{ Key: NEWER_KEY, LastModified: new Date("2026-10-07T20:00:00Z") }],
+      Contents: [{ Key: NEWER_KEY, LastModified: new Date(Date.now() - 60 * 60 * 1000) }],
       IsTruncated: false,
     };
   });
