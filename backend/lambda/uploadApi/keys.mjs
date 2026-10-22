@@ -42,7 +42,16 @@ export function safeDocsKey(raw, { requirePdf = false } = {}) {
   return key;
 }
 
-export function extractObjectKey(sourceKey, page) {
+export function extractBatchTime(raw, now = new Date()) {
+  const text = String(raw ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(text)) return now;
+  const when = new Date(text);
+  if (!Number.isFinite(when.getTime())) return now;
+  if (Math.abs(now.getTime() - when.getTime()) > 24 * 60 * 60 * 1000) return now;
+  return when;
+}
+
+export function extractObjectKey(sourceKey, page, now = new Date()) {
   const safe = safeDocsKey(sourceKey, { requirePdf: true });
   const folder = safe.split("/")[0];
   const filename = safe.split("/").pop() || "page.pdf";
@@ -53,8 +62,8 @@ export function extractObjectKey(sourceKey, page) {
     err.statusCode = 400;
     throw err;
   }
-  const now = new Date();
-  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const when = now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+  const stamp = when.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   return `${folder}/${stem}-p${n}-${stamp}.jpg`;
 }
 
@@ -87,6 +96,7 @@ export function parseExtractKey(raw) {
     folder,
     filename: `${match[1]}.pdf`,
     page: Number(match[2]),
+    stamp: stamp.toUpperCase(),
     createdAt,
   };
 }

@@ -4,6 +4,7 @@ import { mockClient } from "aws-sdk-client-mock";
 import {
   S3Client,
   CreateMultipartUploadCommand,
+  AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
   ListObjectsV2Command,
   HeadObjectCommand,
@@ -77,6 +78,36 @@ test("multipart upload creates, signs a part, and completes", async () => {
   assert.deepEqual(completeInput.MultipartUpload.Parts, [
     { PartNumber: 1, ETag: '"abc"' },
   ]);
+});
+
+test("POST /uploads/abort stops the multipart upload", async () => {
+  s3Mock.reset();
+  s3Mock.on(AbortMultipartUploadCommand).resolves({});
+
+  const aborted = await handler({
+    httpMethod: "POST",
+    resource: "/uploads/abort",
+    body: { key: "BOX006/record.pdf", uploadId: "upload-1" },
+  });
+  assert.equal(aborted.statusCode, 200);
+  assert.deepEqual(JSON.parse(aborted.body), {
+    key: "BOX006/record.pdf",
+    uploadId: "upload-1",
+    aborted: true,
+  });
+  const input = s3Mock.commandCalls(AbortMultipartUploadCommand)[0].args[0].input;
+  assert.equal(input.Bucket, "docs-bucket");
+  assert.equal(input.Key, "BOX006/record.pdf");
+  assert.equal(input.UploadId, "upload-1");
+
+  s3Mock.reset();
+  const missing = await handler({
+    httpMethod: "POST",
+    resource: "/uploads/abort",
+    body: { key: "BOX006/record.pdf" },
+  });
+  assert.equal(missing.statusCode, 400);
+  assert.equal(s3Mock.commandCalls(AbortMultipartUploadCommand).length, 0);
 });
 
 const PAGE_KEY = "BOX002/0002_record-p10-20261007T191250Z.jpg";
@@ -181,4 +212,17 @@ test("POST /extracts signs the first GET URL for 7 days", async () => {
   assert.match(body.key, /^BOX002\/0002_record-p10-\d{8}T\d{6}Z\.jpg$/);
   assert.equal(new URL(body.getUrl).searchParams.get("X-Amz-Expires"), String(7 * 24 * 60 * 60));
   assert.equal(new URL(body.getUrl).hostname, "extracts-bucket.s3.us-east-1.amazonaws.com");
+
+  const batched = await handler({
+    httpMethod: "POST",
+    resource: "/extracts",
+    body: {
+      sourceKey: "BOX005/0003.pdf",
+      page: 4,
+      contentType: "image/jpeg",
+      batch: new Date().toISOString(),
+    },
+  });
+  assert.equal(batched.statusCode, 200);
+  assert.match(JSON.parse(batched.body).key, /^BOX005\/0003-p4-\d{8}T\d{6}Z\.jpg$/);
 });

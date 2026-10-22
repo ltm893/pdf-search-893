@@ -158,7 +158,7 @@ export class PdfSearchStack extends cdk.Stack {
       resources: [textractPublishRole.roleArn],
     }));
     startOcrFn.addToRolePolicy(new iam.PolicyStatement({
-      actions: ["s3:GetObject", "s3:ListBucket"],
+      actions: ["s3:GetObject", "s3:DeleteObject", "s3:ListBucket"],
       resources: [bucketArn, `${bucketArn}/*`],
     }));
     table.grantReadWriteData(startOcrFn);
@@ -185,7 +185,7 @@ export class PdfSearchStack extends cdk.Stack {
       resources: ["*"],
     }));
     indexOcrFn.addToRolePolicy(new iam.PolicyStatement({
-      actions: ["s3:GetObject"],
+      actions: ["s3:GetObject", "s3:DeleteObject"],
       resources: [`${bucketArn}/*`],
     }));
     indexOcrFn.addToRolePolicy(new iam.PolicyStatement({
