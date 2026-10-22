@@ -4,6 +4,7 @@ import { mockClient } from "aws-sdk-client-mock";
 import {
   S3Client,
   CreateMultipartUploadCommand,
+  AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
   ListObjectsV2Command,
   HeadObjectCommand,
@@ -77,6 +78,36 @@ test("multipart upload creates, signs a part, and completes", async () => {
   assert.deepEqual(completeInput.MultipartUpload.Parts, [
     { PartNumber: 1, ETag: '"abc"' },
   ]);
+});
+
+test("POST /uploads/abort stops the multipart upload", async () => {
+  s3Mock.reset();
+  s3Mock.on(AbortMultipartUploadCommand).resolves({});
+
+  const aborted = await handler({
+    httpMethod: "POST",
+    resource: "/uploads/abort",
+    body: { key: "BOX006/record.pdf", uploadId: "upload-1" },
+  });
+  assert.equal(aborted.statusCode, 200);
+  assert.deepEqual(JSON.parse(aborted.body), {
+    key: "BOX006/record.pdf",
+    uploadId: "upload-1",
+    aborted: true,
+  });
+  const input = s3Mock.commandCalls(AbortMultipartUploadCommand)[0].args[0].input;
+  assert.equal(input.Bucket, "docs-bucket");
+  assert.equal(input.Key, "BOX006/record.pdf");
+  assert.equal(input.UploadId, "upload-1");
+
+  s3Mock.reset();
+  const missing = await handler({
+    httpMethod: "POST",
+    resource: "/uploads/abort",
+    body: { key: "BOX006/record.pdf" },
+  });
+  assert.equal(missing.statusCode, 400);
+  assert.equal(s3Mock.commandCalls(AbortMultipartUploadCommand).length, 0);
 });
 
 const PAGE_KEY = "BOX002/0002_WENNER-p10-20261007T191250Z.jpg";
