@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   completeParts,
   EXTRACT_TTL_SECONDS,
+  extractBatchTime,
   extractObjectKey,
   extractSecondsRemaining,
   parseExtractKey,
@@ -35,6 +36,15 @@ test("extract images land beside the source PDF with a page number", () => {
   reject(() => extractObjectKey("BOX006/record.txt", 1), "key must be a PDF");
 });
 
+test("pages saved together share one timestamp", () => {
+  const when = new Date("2026-10-22T12:00:00.000Z");
+  assert.equal(extractObjectKey("BOX005/0003.pdf", 4, when), "BOX005/0003-p4-20261022T120000Z.jpg");
+  assert.equal(extractObjectKey("BOX005/0003.pdf", 10, when), "BOX005/0003-p10-20261022T120000Z.jpg");
+  assert.equal(extractBatchTime("2026-10-22T12:00:00.000Z", when).toISOString(), when.toISOString());
+  assert.equal(extractBatchTime("not-a-time", when).toISOString(), when.toISOString());
+  assert.equal(extractBatchTime("2020-01-01T00:00:00.000Z", when).toISOString(), when.toISOString());
+});
+
 test("extract keys are images and content types stay in the image set", () => {
   assert.equal(safeExtractKey("BOX006/record-p1.jpg"), "BOX006/record-p1.jpg");
   assert.equal(safeExtractKey("BOX006/record-p1.JPEG"), "BOX006/record-p1.JPEG");
@@ -53,6 +63,7 @@ test("an extract key names the box, PDF, page, and time", () => {
     folder: "BOX002",
     filename: "0002_record.pdf",
     page: 10,
+    stamp: "20261007T191250Z",
     createdAt: "2026-10-07T19:12:50Z",
   });
   assert.equal(parseExtractKey("BOX002/notes.txt"), null);

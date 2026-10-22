@@ -181,4 +181,17 @@ test("POST /extracts signs the first GET URL for 7 days", async () => {
   assert.match(body.key, /^BOX002\/0002_record-p10-\d{8}T\d{6}Z\.jpg$/);
   assert.equal(new URL(body.getUrl).searchParams.get("X-Amz-Expires"), String(7 * 24 * 60 * 60));
   assert.equal(new URL(body.getUrl).hostname, "extracts-bucket.s3.us-east-1.amazonaws.com");
+
+  const batched = await handler({
+    httpMethod: "POST",
+    resource: "/extracts",
+    body: {
+      sourceKey: "BOX005/0003.pdf",
+      page: 4,
+      contentType: "image/jpeg",
+      batch: new Date().toISOString(),
+    },
+  });
+  assert.equal(batched.statusCode, 200);
+  assert.match(JSON.parse(batched.body).key, /^BOX005\/0003-p4-\d{8}T\d{6}Z\.jpg$/);
 });
