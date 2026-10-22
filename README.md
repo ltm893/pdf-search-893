@@ -1,8 +1,10 @@
 # pdf-search-893
 
-CDK add-on that intakes PDFs with a multipart upload into an existing **S3 bucket**, OCRs them with Amazon Textract, and serves a **Cognito-protected search API**. Intended to sit beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**.
+## General
 
-Amplify is **not** used for this backend — run **`deploy.sh`**. The website (web-app-893 / dliv-web) is a consumer.
+Ancestry uploads a PDF in 8 MB parts into the docs bucket. OCR starts only after the multipart upload completes. Amazon Textract then reads the pages and returns the text. `indexOcr` stores that text, then asks Claude (Claude 3 Haiku on Amazon Bedrock) for a one- or two-sentence summary of the document. The summary is saved as `description` and shown under the PDF in Browse Archives. Search matches the Textract text, not the summary. If Textract cannot read the file, the upload is deleted and the PDF is not added to a box.
+
+This is a CDK add-on beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**. It serves a Cognito-protected search API. Amplify is **not** used for this backend — run **`deploy.sh`**. The website (web-app-893 / dliv-web) is a consumer.
 
 ## Features
 
@@ -18,7 +20,7 @@ Amplify is **not** used for this backend — run **`deploy.sh`**. The website (w
 - **`GET /extracts?key=`** — presigned GET for the time an extract has left. A request after 7 days deletes the object and returns 404
 - **`DELETE /extracts?key=`** — delete one extract page
 - **`DELETE /uploads?key=`** — delete a PDF from the docs bucket (Ancestry Remove); Object Deleted then unindexes it
-- After OCR, Haiku writes a short `description` onto each document
+- After OCR, Claude writes a short `description` onto each document
 - New PDFs in the docs bucket start OCR automatically (S3 → EventBridge)
 - `ingest.sh` starts OCR for files already in the bucket
 - `backfill-describe.sh` adds descriptions + vocab for PDFs already READY
@@ -62,17 +64,17 @@ sequenceDiagram
     SearchApi-->>Browser: OCR_STARTED
   end
   Textract->>IndexOcr: job succeeded (SNS)
-  IndexOcr->>DDB: pages, Haiku description, READY
+  IndexOcr->>DDB: pages, Claude description, READY
   Browser->>SearchApi: GET /search
   SearchApi-->>Browser: READY
-  Note over Browser: catalog refreshes; search can find the PDF
+  Note over Browser: catalog refreshes and search can find the PDF
 ```
 
 Statuses on the document META row: missing (not in the index yet) → `OCR_STARTED` → `READY`. If Textract cannot read the PDF, the upload is deleted and no index row is kept, so the file does not appear in a box. Textract does not report percent complete.
 
 ## Summaries
 
-When Textract succeeds, `indexOcr` stores each page’s line text, then asks Amazon Bedrock for a short description. That string is saved on the document META row as `description`.
+When Textract succeeds, `indexOcr` stores each page’s line text, then asks Claude on Amazon Bedrock for a short description. That string is saved on the document META row as `description`.
 
 1. Page text is joined in page order. Each page is already clipped at 350,000 characters.
 2. The model sees only the first **8,000** characters of that text.
@@ -88,13 +90,13 @@ When Textract succeeds, `indexOcr` stores each page’s line text, then asks Ama
 
 ## Extracts
 
-An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. **Extract** opens an overlay for **Pages** (a from–to range) or **Entire PDF**. With those pages set, the same **Extract** button saves them. **Clipboard** in the overlay copies the shareable link. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
+An extract is a JPEG of one PDF page, stored in the extracts bucket (`{id}-ancestry-extracts`). Ancestry creates one only from the open PDF. The range starts on the page being viewed. **Extract** opens that range on the viewer bar (**Pages** with a from–to range, or **Entire PDF**). **Save Extract** writes the pages. The button then returns to **Extract**, and **Clipboard** on the bar copies the shareable link. Each page is rendered in the browser and uploaded on its own. A range or a whole PDF is several objects, not one file.
 
-The object key is `{folder}/{filename}-p{page}-{stamp}.jpg`. `folder` is the first path segment of the source PDF, and `filename` is the PDF name without `.pdf`. `stamp` is the upload time (`YYYYMMDDTHHMMSSZ`). Nested PDF paths keep only that filename. Because each page gets its own stamp, the bucket cannot group a multi-page extract back into one batch. **Show all extracts** is one row per page: box, PDF, page, and date, newest first. `GET /extracts` builds that list from key names. Keys that do not match this pattern are skipped. There is no extract table in DynamoDB.
+The object key is `{folder}/{filename}-p{page}-{stamp}.jpg`. `folder` is the first path segment of the source PDF, and `filename` is the PDF name without `.pdf`. `stamp` is the upload time (`YYYYMMDDTHHMMSSZ`). Nested PDF paths keep only that filename. Pages saved in one **Save Extract** share that stamp. **Show all extracts** lists that range as one row: box, PDF, page range, and date, newest first. A later save of a different page stays on its own row. `GET /extracts` returns one item per page. The website groups those items. Keys that do not match this pattern are skipped. There is no extract table in DynamoDB.
 
-**Clipboard** copies an `extract.html` link. The hash is a base64url JSON list of `{url, key}` items, including a multi-page extract. Anyone with that link can view and print the images. The link does not require a sign-in. Creating, listing, refreshing, and deleting still require a Cognito JWT. **Show all extracts** copies that same link for one saved page. If the browser refuses the clipboard, the link is shown in a text box instead. A link made before keys were stored can still be opened, but **Remove** on that page cannot tell which object to delete. Remove it from **Show all extracts**.
+**Clipboard** copies an `extract.html` link. The hash is a base64url JSON list of `{url, key}` items for every page in the range. Anyone with that link can view and print the images. The link does not require a sign-in. Creating, listing, refreshing, and deleting still require a Cognito JWT. **Clipboard** on a **Show all extracts** row copies that same link for the whole range. If the browser refuses the clipboard, the link is shown in a text box instead. A link made before keys were stored can still be opened, but **Remove** on that page cannot tell which object to delete. Remove it from **Show all extracts**.
 
-An extract lasts 7 days from upload (`EXTRACT_TTL_SECONDS`). `POST /extracts` signs the first GET URL for that full window. A later `GET /extracts?key=` signs only the seconds still left. At 7 days that GET deletes the object and returns 404. The bucket lifecycle rule is the same 7 days. Lifecycle runs about once a day, so an object nobody requests can remain until that run. **Remove** in **Show all extracts** deletes the checked pages. Check one page, several pages, or **All**. **Remove** on the print page deletes that link's pages. Both call `DELETE /extracts?key=` immediately. The print page asks for an Ancestry sign-in before it deletes, so a person who only has the link can view and print but not remove the pages.
+An extract lasts 7 days from upload (`EXTRACT_TTL_SECONDS`). `POST /extracts` signs the first GET URL for that full window. A later `GET /extracts?key=` signs only the seconds still left. At 7 days that GET deletes the object and returns 404. The bucket lifecycle rule is the same 7 days. Lifecycle runs about once a day, so an object nobody requests can remain until that run. **Remove** in **Show all extracts** deletes the checked rows. Checking a range deletes every page in it. **All** selects every row. **Remove** on the print page deletes that link's pages. Both call `DELETE /extracts?key=` immediately. The print page asks for an Ancestry sign-in before it deletes, so a person who only has the link can view and print but not remove the pages.
 
 Deleting the source PDF does not delete its extracts. They stay until **Remove** or the 7-day lifetime.
 
@@ -145,7 +147,7 @@ cp bin/config.example.ts bin/config.ts
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/local-pdf-folders   # optional upload + OCR
 ./scripts/index-status.sh                        # S3 vs DynamoDB READY count
-./scripts/backfill-describe.sh                   # Haiku descriptions + vocab for READY docs
+./scripts/backfill-describe.sh                   # Claude descriptions + vocab for READY docs
 ./scripts/verify.sh --email you@example.com --password 'yourpassword'
 ```
 
