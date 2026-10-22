@@ -16,6 +16,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   completeParts,
   EXTRACT_TTL_SECONDS,
+  extractBatchTime,
   extractObjectKey,
   extractSecondsRemaining,
   parseExtractKey,
@@ -95,7 +96,7 @@ async function presignExtract(body) {
     err.statusCode = 400;
     throw err;
   }
-  const key = extractObjectKey(sourceKey, body.page);
+  const key = extractObjectKey(sourceKey, body.page, extractBatchTime(body.batch));
   const putUrl = await getSignedUrl(
     s3,
     new PutObjectCommand({
@@ -140,6 +141,7 @@ async function listExtracts() {
         folder: parsed.folder,
         filename: parsed.filename,
         page: parsed.page,
+        stamp: parsed.stamp,
         createdAt: obj.LastModified?.toISOString?.() || parsed.createdAt,
       });
     }
