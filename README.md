@@ -2,7 +2,7 @@
 
 ## General
 
-Ancestry uploads a PDF in 8 MB parts into the docs bucket. OCR starts only after the multipart upload completes. Amazon Textract then reads the pages and returns the text. `indexOcr` stores that text, then asks Claude (Claude 3 Haiku on Amazon Bedrock) for a one- or two-sentence summary of the document. The summary is saved as `description` and shown under the PDF in Browse Archives. Search matches the Textract text, not the summary. If Textract cannot read the file, the upload is deleted and the PDF is not added to a box.
+Ancestry uploads a PDF in 8 MB parts into the docs bucket. OCR starts only after the multipart upload completes. Amazon Textract then reads the pages and returns the text. `indexOcr` stores that text, then asks Amazon Bedrock for a one- or two-sentence summary of the document. The deployed function sets `BEDROCK_MODEL_ID` to Amazon Nova Lite, so those summaries come from Nova Lite. If that variable is missing or empty, the call uses Claude 3 Haiku. The summary is saved as `description` and shown under the PDF in Browse Archives. Search matches the Textract text, not the summary. If Textract cannot read the file, the upload is deleted and the PDF is not added to a box.
 
 This is a CDK add-on beside **`cognito-s3-stack-893`**, same pattern as **`dropbox-893`** and **`calendar-893`**. It serves a Cognito-protected search API. Amplify is **not** used for this backend — run **`deploy.sh`**. The website (web-app-893 / dliv-web) is a consumer.
 
@@ -20,7 +20,7 @@ This is a CDK add-on beside **`cognito-s3-stack-893`**, same pattern as **`dropb
 - **`GET /extracts?key=`** — presigned GET for the time an extract has left. A request after 7 days deletes the object and returns 404
 - **`DELETE /extracts?key=`** — delete one extract page
 - **`DELETE /uploads?key=`** — delete a PDF from the docs bucket (Ancestry Remove); Object Deleted then unindexes it
-- After OCR, Claude writes a short `description` onto each document
+- After OCR, Amazon Nova Lite writes a short `description` onto each document. Claude 3 Haiku is used only when `BEDROCK_MODEL_ID` is unset
 - New PDFs in the docs bucket start OCR automatically (S3 → EventBridge)
 - `ingest.sh` starts OCR for files already in the bucket
 - `backfill-describe.sh` adds descriptions + vocab for PDFs already READY
@@ -64,7 +64,7 @@ sequenceDiagram
     SearchApi-->>Browser: OCR_STARTED
   end
   Textract->>IndexOcr: job succeeded (SNS)
-  IndexOcr->>DDB: pages, Claude description, READY
+  IndexOcr->>DDB: pages, Nova Lite description, READY
   Browser->>SearchApi: GET /search
   SearchApi-->>Browser: READY
   Note over Browser: catalog refreshes and search can find the PDF
@@ -74,19 +74,19 @@ Statuses on the document META row: missing (not in the index yet) → `OCR_START
 
 ## Summaries
 
-When Textract succeeds, `indexOcr` stores each page’s line text, then asks Claude on Amazon Bedrock for a short description. That string is saved on the document META row as `description`.
+When Textract succeeds, `indexOcr` stores each page’s line text, then asks Amazon Bedrock for a short description. That string is the only field the model updates: `description` on the document META row. Page text, the Textract job row, and the suggestion word list come from Textract and the word counter.
 
 1. Page text is joined in page order. Each page is already clipped at 350,000 characters.
 2. The model sees only the first **8,000** characters of that text.
 3. The prompt asks for 1–2 sentences for a family archive, including names, places, dates, and churches, with no preamble.
-4. The model is Claude 3 Haiku (`BEDROCK_MODEL_ID`). If that model is blocked, the call retries on Amazon Nova Lite (`BEDROCK_FALLBACK_MODEL_ID`). The reply is limited to **120 tokens**.
+4. The deployed `indexOcr` function sets `BEDROCK_MODEL_ID` and `BEDROCK_FALLBACK_MODEL_ID` to Amazon Nova Lite (`amazon.nova-lite-v1:0`), so current runs store a Nova Lite summary. If `BEDROCK_MODEL_ID` is missing or empty, the call uses Claude 3 Haiku (`anthropic.claude-3-haiku-20240307-v1:0`). If Bedrock blocks Haiku, the call retries on `BEDROCK_FALLBACK_MODEL_ID`, which defaults to Amazon Nova Lite. The reply is limited to **120 tokens**.
 5. The saved description is cut at **600** characters. If the model returns nothing, or the call fails, the first **180** characters of the OCR text are stored instead. Fewer than **40** characters of OCR stores `Scanned images; little readable text.`
 
 `GET /search` with no query returns this `description`. In Ancestry **Browse Archives**, the paragraph under the selected PDF is that whole stored string. There is no longer copy behind a click.
 
 `GET /search?q=` does not return the summary. Each hit is a page snippet of about 180 characters around the match (up to 3 pages). Clicking that line opens the PDF on that page.
 
-`backfill-describe.sh` writes descriptions for READY documents that do not have one yet. `backfill-describe.sh --force` replaces descriptions that are already stored. Changing the limits above does not rewrite existing PDFs until that script runs.
+`backfill-describe.sh` writes descriptions for READY documents that do not have one yet. Unless `BEDROCK_MODEL_ID` is already set, that script calls Claude 3 Haiku. `backfill-describe.sh --force` replaces descriptions that are already stored. Changing the limits above does not rewrite existing PDFs until that script runs.
 
 ## Extracts
 
@@ -147,7 +147,7 @@ cp bin/config.example.ts bin/config.ts
 ./scripts/deploy.sh
 ./scripts/ingest.sh /path/to/local-pdf-folders   # optional upload + OCR
 ./scripts/index-status.sh                        # S3 vs DynamoDB READY count
-./scripts/backfill-describe.sh                   # Claude descriptions + vocab for READY docs
+./scripts/backfill-describe.sh                   # descriptions + vocab for READY docs
 ./scripts/verify.sh --email you@example.com --password 'yourpassword'
 ```
 
