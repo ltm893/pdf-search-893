@@ -38,7 +38,7 @@ Consumed by web-app-893 and personal forks such as dliv-web (Ancestry panel).
 ## Personal deployment (dliv.com)
 - Stack: `PdfSearchStack-pdfsearch893`
 - User Pool: same pool as dropbox-893
-- Docs bucket: `your-archive-bucket` (BOX001 / BOX002 / BOX003)
+- Docs bucket: `{id}-pdf-docs` (for example `BOX001/file.pdf`)
 
 ## Deploy
 ```bash
