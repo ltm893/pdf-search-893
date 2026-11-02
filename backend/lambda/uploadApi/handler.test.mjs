@@ -10,6 +10,7 @@ import {
   HeadObjectCommand,
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
+import { LambdaClient, InvokeCommand } from "@aws-sdk/client-lambda";
 
 process.env.AWS_REGION = "us-east-1";
 process.env.AWS_ACCESS_KEY_ID = "AKIATEST";
@@ -19,8 +20,10 @@ delete process.env.AWS_SESSION_TOKEN;
 process.env.AWS_EC2_METADATA_DISABLED = "true";
 process.env.DOCS_BUCKET = "docs-bucket";
 process.env.EXTRACTS_BUCKET = "extracts-bucket";
+process.env.START_OCR_FUNCTION_NAME = "start-ocr";
 
 const s3Mock = mockClient(S3Client);
+const lambdaMock = mockClient(LambdaClient);
 
 let handler;
 before(async () => {
@@ -46,6 +49,7 @@ test("multipart upload creates, signs a part, and completes", async () => {
   const createInput = s3Mock.commandCalls(CreateMultipartUploadCommand)[0].args[0].input;
   assert.equal(createInput.Bucket, "docs-bucket");
   assert.equal(createInput.Key, "BOX006/record.pdf");
+  assert.equal(createInput.Metadata["ocr-hold"], "1");
 
   const parts = await handler({
     httpMethod: "POST",
@@ -225,4 +229,43 @@ test("POST /extracts signs the first GET URL for 7 days", async () => {
   });
   assert.equal(batched.statusCode, 200);
   assert.match(JSON.parse(batched.body).key, /^BOX005\/0003-p4-\d{8}T\d{6}Z\.jpg$/);
+});
+
+test("POST /uploads/estimate prices Textract pages and a Nova Lite ceiling", async () => {
+  const res = await handler({
+    httpMethod: "POST",
+    resource: "/uploads/estimate",
+    body: { items: [{ key: "BOX012/0003.pdf", pages: 12 }] },
+  });
+  assert.equal(res.statusCode, 200);
+  const body = JSON.parse(res.body);
+  assert.equal(body.pages, 12);
+  assert.equal(body.textractUsd, 0.018);
+  assert.equal(body.items[0].key, "BOX012/0003.pdf");
+  assert.ok(body.totalUsd > body.textractUsd);
+});
+
+test("POST /uploads/ocr asks startOcr to begin a held upload", async () => {
+  lambdaMock.reset();
+  lambdaMock.on(InvokeCommand).resolves({
+    Payload: Buffer.from(JSON.stringify({
+      started: [{ key: "BOX012/0003.pdf", jobId: "job-1" }],
+      skipped: [],
+      failed: [],
+    })),
+  });
+  const res = await handler({
+    httpMethod: "POST",
+    resource: "/uploads/ocr",
+    body: { keys: ["BOX012/0003.pdf"] },
+  });
+  assert.equal(res.statusCode, 200);
+  const body = JSON.parse(res.body);
+  assert.equal(body.started[0].jobId, "job-1");
+  const input = lambdaMock.commandCalls(InvokeCommand)[0].args[0].input;
+  assert.equal(input.FunctionName, "start-ocr");
+  assert.deepEqual(JSON.parse(Buffer.from(input.Payload).toString()), {
+    s3Keys: ["BOX012/0003.pdf"],
+    start: true,
+  });
 });

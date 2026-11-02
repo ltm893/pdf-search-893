@@ -1,7 +1,7 @@
 "use strict";
 
 import { TextractClient, StartDocumentTextDetectionCommand } from "@aws-sdk/client-textract";
-import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, BatchWriteCommand, PutCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
 import {
@@ -40,6 +40,10 @@ export const handler = async (event) => {
     }));
     const status = existing.Item?.status;
     if (status === "READY" || status === "OCR_STARTED") {
+      skipped.push(key);
+      continue;
+    }
+    if (!event?.start && await heldForApproval(key)) {
       skipped.push(key);
       continue;
     }
@@ -94,6 +98,11 @@ export const handler = async (event) => {
 
   return { started, skipped, failed };
 };
+
+async function heldForApproval(key) {
+  const head = await s3.send(new HeadObjectCommand({ Bucket: DOCS_BUCKET, Key: key }));
+  return String(head.Metadata?.["ocr-hold"] || "") === "1";
+}
 
 async function discardUpload(key, jobId) {
   if (DOCS_BUCKET && key) {
