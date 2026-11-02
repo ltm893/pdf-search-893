@@ -2,7 +2,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { mockClient } from "aws-sdk-client-mock";
 import { TextractClient, StartDocumentTextDetectionCommand } from "@aws-sdk/client-textract";
-import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 
 process.env.AWS_REGION = "us-east-1";
@@ -30,7 +30,9 @@ const pdfEvent = { detail: { object: { key: "BOX006/record.pdf" } } };
 test("a new PDF starts Textract and records OCR_STARTED", async () => {
   textractMock.reset();
   ddbMock.reset();
+  s3Mock.reset();
   ddbMock.on(GetCommand).resolves({});
+  s3Mock.on(HeadObjectCommand).resolves({ Metadata: {} });
   textractMock.on(StartDocumentTextDetectionCommand).resolves({ JobId: "job-123" });
   ddbMock.on(PutCommand).resolves({});
 
@@ -62,6 +64,7 @@ test("a Textract start error deletes the upload and writes no index row", async 
   ddbMock.reset();
   s3Mock.reset();
   ddbMock.on(GetCommand).resolves({});
+  s3Mock.on(HeadObjectCommand).resolves({ Metadata: {} });
   textractMock.on(StartDocumentTextDetectionCommand).rejects(Object.assign(new Error("bad pdf"), {
     name: "UnsupportedDocumentException",
   }));
@@ -94,6 +97,33 @@ test("a PDF already in OCR is not sent to Textract again", async () => {
   assert.deepEqual(out.skipped, ["BOX006/record.pdf"]);
   assert.equal(textractMock.commandCalls(StartDocumentTextDetectionCommand).length, 0);
   assert.equal(ddbMock.commandCalls(PutCommand).length, 0);
+});
+
+test("a held upload waits for approval", async () => {
+  textractMock.reset();
+  ddbMock.reset();
+  s3Mock.reset();
+  ddbMock.on(GetCommand).resolves({});
+  s3Mock.on(HeadObjectCommand).resolves({ Metadata: { "ocr-hold": "1" } });
+
+  const out = await handler(pdfEvent);
+
+  assert.deepEqual(out.skipped, ["BOX006/record.pdf"]);
+  assert.equal(textractMock.commandCalls(StartDocumentTextDetectionCommand).length, 0);
+});
+
+test("an approved start reads a held upload", async () => {
+  textractMock.reset();
+  ddbMock.reset();
+  s3Mock.reset();
+  ddbMock.on(GetCommand).resolves({});
+  textractMock.on(StartDocumentTextDetectionCommand).resolves({ JobId: "job-held" });
+  ddbMock.on(PutCommand).resolves({});
+
+  const out = await handler({ s3Keys: ["BOX006/record.pdf"], start: true });
+
+  assert.deepEqual(out.started, [{ key: "BOX006/record.pdf", jobId: "job-held" }]);
+  assert.equal(s3Mock.commandCalls(HeadObjectCommand).length, 0);
 });
 
 test("a PDF that is already READY is not sent to Textract again", async () => {

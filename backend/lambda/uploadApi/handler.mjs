@@ -13,6 +13,8 @@ import {
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { LambdaClient, InvokeCommand } from "@aws-sdk/client-lambda";
+import { estimateIngestBatch } from "./cost.mjs";
 import {
   completeParts,
   EXTRACT_TTL_SECONDS,
@@ -30,6 +32,13 @@ const s3 = new S3Client({});
 const DOCS_BUCKET = process.env.DOCS_BUCKET;
 const EXTRACTS_BUCKET = process.env.EXTRACTS_BUCKET;
 const PUT_EXPIRES = 900;
+const START_OCR_FUNCTION_NAME = process.env.START_OCR_FUNCTION_NAME || "";
+
+let lambdaClient;
+function lambda() {
+  if (!lambdaClient) lambdaClient = new LambdaClient({});
+  return lambdaClient;
+}
 
 export const handler = async (event) => {
   try {
@@ -59,6 +68,12 @@ export const handler = async (event) => {
     }
     if (method === "POST" && resource.endsWith("/uploads/complete")) {
       return await completeUpload(body);
+    }
+    if (method === "POST" && resource.endsWith("/uploads/estimate")) {
+      return estimateUpload(body);
+    }
+    if (method === "POST" && resource.endsWith("/uploads/ocr")) {
+      return await startHeldOcr(body);
     }
     if (method === "POST" && resource.endsWith("/uploads/abort")) {
       return await abortUpload(body);
@@ -220,6 +235,7 @@ async function initiateUpload(body) {
     Bucket: DOCS_BUCKET,
     Key: key,
     ContentType: contentType,
+    Metadata: { "ocr-hold": "1" },
   }));
   return respond(200, { key, uploadId: started.UploadId, contentType });
 }
@@ -277,6 +293,46 @@ async function completeUpload(body) {
     MultipartUpload: { Parts: parts },
   }));
   return respond(200, { key, uploadId, completed: true });
+}
+
+function estimateUpload(body) {
+  const incoming = Array.isArray(body.items) ? body.items : [];
+  if (!incoming.length) {
+    const err = new Error("items are required");
+    err.statusCode = 400;
+    throw err;
+  }
+  const items = incoming.map((item) => ({
+    key: safeDocsKey(item?.key, { requirePdf: true }),
+    pages: item?.pages,
+  }));
+  return respond(200, estimateIngestBatch(items));
+}
+
+async function startHeldOcr(body) {
+  const incoming = Array.isArray(body.keys) ? body.keys : [];
+  if (!incoming.length) {
+    const err = new Error("keys are required");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!START_OCR_FUNCTION_NAME) {
+    const err = new Error("OCR start is not configured");
+    err.statusCode = 500;
+    throw err;
+  }
+  const keys = incoming.map((key) => safeDocsKey(key, { requirePdf: true }));
+  const resp = await lambda().send(new InvokeCommand({
+    FunctionName: START_OCR_FUNCTION_NAME,
+    Payload: Buffer.from(JSON.stringify({ s3Keys: keys, start: true })),
+  }));
+  if (resp.FunctionError) {
+    const err = new Error("OCR start failed");
+    err.statusCode = 502;
+    throw err;
+  }
+  const payload = JSON.parse(new TextDecoder().decode(resp.Payload || new Uint8Array()));
+  return respond(200, { keys, ...payload });
 }
 
 async function abortUpload(body) {

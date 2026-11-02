@@ -292,8 +292,10 @@ export class PdfSearchStack extends cdk.Stack {
       environment: {
         DOCS_BUCKET: config.docsBucket,
         EXTRACTS_BUCKET: extractsBucket.bucketName,
+        START_OCR_FUNCTION_NAME: startOcrFn.functionName,
       },
     });
+    startOcrFn.grantInvoke(uploadFn);
     uploadFn.addToRolePolicy(new iam.PolicyStatement({
       actions: [
         "s3:PutObject",
@@ -364,6 +366,8 @@ export class PdfSearchStack extends cdk.Stack {
     uploads.addMethod("DELETE", uploadIntegration, authOptions);
     uploads.addResource("parts").addMethod("POST", uploadIntegration, authOptions);
     uploads.addResource("complete").addMethod("POST", uploadIntegration, authOptions);
+    uploads.addResource("estimate").addMethod("POST", uploadIntegration, authOptions);
+    uploads.addResource("ocr").addMethod("POST", uploadIntegration, authOptions);
     uploads.addResource("abort").addMethod("POST", uploadIntegration, authOptions);
 
     new cdk.CfnOutput(this, "PdfSearchApiUrl", { value: api.url });
