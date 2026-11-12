@@ -157,7 +157,7 @@ cp bin/config.example.ts bin/config.ts
 
 Unit and handler tests run locally with no AWS account. The deployed status checks in `verify.sh` are separate.
 
-`.github/workflows/test.yml` runs `npm test` on pull requests. Requiring that **test** check before a merge to `main` is pending GitHub Pro. These private repos cannot save a ruleset until then.
+`.github/workflows/test.yml` runs `npm test` on pull requests. GitHub does not require that check before a merge. `git push` runs the same `npm test` first, using Node 20. A new clone needs `bash scripts/install-git-hooks.sh` once. `SKIP_TESTS=1 git push` skips the check.
 
 ```bash
 cd pdf-search-893/backend
